@@ -37,9 +37,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     office_policy = OfficePolicy.from_settings(config)
     validate_direct_editing(config)
-    from jobmitra.modules.email_studio.gmail_service import validate_configuration as validate_gmail
-
-    validate_gmail(config)
+    # Optional Gmail configuration/credentials are validated by its own endpoints.
+    # A sending failure must not prevent recruitment startup.
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

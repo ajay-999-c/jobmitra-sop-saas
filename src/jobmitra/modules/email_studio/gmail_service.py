@@ -1,4 +1,4 @@
-"""Mac-only, send-scope-only Gmail transport. Never log raw OAuth/API errors."""
+"""Explicit Mac/Windows send-scope-only Gmail. Never log raw OAuth/API errors."""
 
 import base64
 import contextlib
@@ -58,12 +58,21 @@ def address(value):
 def validate_configuration(settings):
     if not settings.gmail_enabled:
         return
-    if (
+    if not settings.unified_v12_enabled or settings.gmail_mode not in {"test", "live"}:
+        raise GmailError("Gmail requires enabled V12 and an explicit test or live mode.")
+    if settings.gmail_deployment == "windows_office":
+        from jobmitra.core.office_lan import OfficePolicy
+
+        try:
+            policy = OfficePolicy.from_settings(settings)
+        except RuntimeError:
+            raise GmailError("Gmail requires a valid explicit Office LAN policy.") from None
+        if sys.platform != "win32" or not policy.enabled:
+            raise GmailError("Windows Gmail requires Windows and explicit Office LAN mode.")
+    elif settings.gmail_deployment != "mac_loopback" or (
         sys.platform != "darwin"
         or not settings.unified_v12_local_direct_editing
         or settings.office_lan_enabled
-        or not settings.unified_v12_enabled
-        or settings.gmail_mode not in {"test", "live"}
     ):
         raise GmailError(
             "Gmail sending requires explicit Mac loopback development in test or live mode."
@@ -81,6 +90,10 @@ def validate_configuration(settings):
 
 
 def _private_file(path):
+    if sys.platform == "win32":
+        from .gmail_windows import read
+
+        return read(path)
     info = path.lstat()
     if (
         not stat.S_ISREG(info.st_mode)
@@ -97,6 +110,10 @@ def _private_file(path):
 
 
 def _paths(settings):
+    if sys.platform == "win32":
+        from .gmail_windows import paths
+
+        return paths(settings)
     credentials, token = settings.gmail_credentials_file, settings.gmail_token_file
     if not credentials or not token or not credentials.is_absolute() or not token.is_absolute():
         raise GmailError("Configure absolute external Gmail credentials and token paths.")
@@ -115,6 +132,12 @@ def _paths(settings):
 
 @contextlib.contextmanager
 def token_lock(settings):
+    if sys.platform == "win32":
+        from .gmail_windows import token_lock as windows_lock
+
+        with _lock, windows_lock(settings) as files:
+            yield files
+        return
     # flock protects independent Uvicorn workers as well as concurrent threads.
     import fcntl
 
@@ -137,6 +160,11 @@ def token_lock(settings):
 
 
 def _persist(path, credentials):
+    if sys.platform == "win32":
+        from .gmail_windows import persist
+
+        persist(path, credentials.to_json())
+        return
     fd, name = tempfile.mkstemp(prefix=".gmail-refresh-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -155,6 +183,21 @@ def _persist(path, credentials):
             os.unlink(name)
 
 
+def validate_oauth_pair(client, token):
+    if (
+        not isinstance(client, dict)
+        or not isinstance(token, dict)
+        or set(token.get("scopes", [])) != {SCOPE}
+        or token.get("token_uri") != TOKEN_URI
+        or not client.get("client_id")
+        or not client.get("client_secret")
+        or token.get("client_id") != client.get("client_id")
+        or token.get("client_secret") != client.get("client_secret")
+        or not token.get("refresh_token")
+    ):
+        raise GmailError("Reconnect Gmail using only the gmail.send scope.", reconnect=True)
+
+
 def credentials(settings):
     from google.auth.exceptions import RefreshError, TransportError
     from google.oauth2.credentials import Credentials
@@ -163,17 +206,12 @@ def credentials(settings):
 
     try:
         with token_lock(settings) as (client_path, token_path):
-            client = _private_file(client_path).get("installed", {})
+            document = _private_file(client_path)
+            if not isinstance(document, dict):
+                raise GmailError("Gmail OAuth client document is invalid.", reconnect=True)
+            client = document.get("installed", {})
             token = _private_file(token_path)
-            if (
-                set(token.get("scopes", [])) != {SCOPE}
-                or token.get("token_uri") != TOKEN_URI
-                or not client.get("client_id")
-                or token.get("client_id") != client.get("client_id")
-                or token.get("client_secret") != client.get("client_secret")
-                or not token.get("refresh_token")
-            ):
-                raise GmailError("Reconnect Gmail using only the gmail.send scope.", reconnect=True)
+            validate_oauth_pair(client, token)
             value = Credentials.from_authorized_user_info(token, scopes=[SCOPE])
             if hashlib.sha256((value.token or "").encode()).hexdigest() in _reconnect_tokens:
                 raise GmailError(
@@ -199,6 +237,8 @@ def credentials(settings):
         raise GmailError(
             "Gmail OAuth files are missing, invalid or unsafe.", reconnect=True
         ) from None
+    except Exception:
+        raise GmailError("Gmail authorization is unavailable; sending remains disabled.") from None
 
 
 def connection_status(settings):
@@ -211,6 +251,7 @@ def connection_status(settings):
             "status": "Gmail Connected",
             "enabled": True,
             "mode": settings.gmail_mode,
+            "deployment": settings.gmail_deployment,
             "test_mode": settings.gmail_mode == "test",
             "actual_recipient": (
                 address(settings.gmail_test_recipient) if settings.gmail_mode == "test" else None

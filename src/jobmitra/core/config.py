@@ -65,13 +65,23 @@ class Settings(BaseSettings):
     unified_v12_supervisor_token: SecretStr | None = None
     office_timezone: str = "Asia/Kolkata"
     gmail_enabled: bool = False
+    # Gmail-only validation is nonfatal to recruitment startup.
+    gmail_deployment: str = "mac_loopback"
     gmail_sender: str = ""
     gmail_credentials_file: Path | None = None
     gmail_token_file: Path | None = None
-    gmail_mode: Literal["test", "live"] = "test"
+    gmail_mode: str = "test"
     gmail_test_recipient: str = ""
     # Test mode: approved synthetic JDs only. Empty means candidate-only sends.
     gmail_test_job_ids: str = ""
+
+    @field_validator("gmail_enabled", mode="before")
+    @classmethod
+    def optional_gmail_enabled(cls, value):
+        # A malformed optional flag disables sending, never recruitment startup.
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
     @field_validator("office_timezone")
     @classmethod

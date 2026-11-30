@@ -252,7 +252,11 @@ def dispatch(engine, settings, data):
             "test_mode": settings.gmail_mode == "test",
             "delivery_mode": settings.gmail_mode,
             "sent_by": None,
-            "actor_context": "Local Mac development; individual identity unverified",
+            "actor_context": (
+                "Office LAN shared authorization; individual identity unverified"
+                if settings.gmail_deployment == "windows_office"
+                else "Local Mac development; individual identity unverified"
+            ),
             "status": "Sending",
             "sent_at": None,
             "gmail_message_id": None,

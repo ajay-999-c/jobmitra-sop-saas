@@ -3,8 +3,10 @@
 Gmail is disabled by default. Both modes require the explicit Mac loopback V12
 development profile and `gmail.send` authorization. Test mode retains the existing
 **Pooja Jobmitra** sample restriction. Live mode resolves each selected candidate’s
-registered email from the canonical database. Windows and Office LAN sending remain
-refused; a shared network or declared name is never a verified employee identity.
+registered email from the canonical database. This profile still refuses Windows
+and Office LAN access. The separate explicit `windows_office` deployment is
+documented in [Windows Gmail setup](gmail-windows.md); shared network access and
+declared names never establish a verified employee identity.
 
 ## Configuration
 
