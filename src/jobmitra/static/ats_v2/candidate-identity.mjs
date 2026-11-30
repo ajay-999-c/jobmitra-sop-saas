@@ -3,14 +3,14 @@ export function contactIdentity(phone,email){
  const p=String(phone||'').trim(),e=String(email||'').trim();
  return {phone:/^[0-9+() .-]+$/.test(p)&&p.replace(/\D/g,'').length>=8&&p.replace(/\D/g,'').length<=15?p:null,email:/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(e)?e:null};
 }
-export function installCandidateIdentity({native,form,phone,email,host,profile}){
+export function installCandidateIdentity({native,form,phone,email,host,profile,attach=null}){
  let epoch=0,timer,key='',pending=null,matches=[],failed=false,disposed=false;
  host.setAttribute('role','status');host.setAttribute('aria-live','polite');
  function show(list){
   matches=list||[];host.replaceChildren();
   if(!matches.length)return;
   const title=document.createElement('strong');title.textContent='A candidate with these contact details already exists.';host.append(title);
-  for(const person of matches){const line=document.createElement('div');const info=document.createElement('span');info.textContent=[person.full_name,person.candidate_code,person.phone,person.email].filter(Boolean).join(' · ');const open=document.createElement('button');open.type='button';open.className='btn tiny outline';open.textContent='View Existing Profile';open.onclick=()=>{if(form.getAttribute('aria-busy')!=='true')profile(String(person.id));};line.append(info,open);host.append(line);}
+  for(const person of matches){const line=document.createElement('div');const info=document.createElement('span');info.textContent=[person.full_name,person.candidate_code,person.phone,person.email].filter(Boolean).join(' · ');const open=document.createElement('button');open.type='button';open.className='btn tiny outline';open.textContent='View Existing Profile';open.onclick=()=>{if(form.getAttribute('aria-busy')!=='true')profile(String(person.id));};line.append(info,open);if(attach){const add=document.createElement('button');add.type='button';add.className='btn tiny primary';add.textContent='Add Existing Candidate to JD';add.onclick=()=>{if(form.getAttribute('aria-busy')!=='true')void attach(String(person.id));};line.append(add);}host.append(line);}
  }
  async function check(force=false){
   clearTimeout(timer);const identity=contactIdentity(phone.value,email.value),next=JSON.stringify(identity);

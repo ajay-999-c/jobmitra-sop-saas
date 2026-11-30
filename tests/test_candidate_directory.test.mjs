@@ -19,12 +19,12 @@ test('server result keeps salary precision, canonical IDs and profile attachment
  assert.equal(result.id,'4294967299');assert.equal(result.salary.amount,'12345.6789');assert.equal(result.availability,'Available');assert.equal(result.resumeVersions,base.resumeVersions);assert.equal(result.extraProfile,base.extraProfile);
 });
 
-test('only five candidate navigation tabs; search form and full profile remain in one directory',()=>{
+test('only four candidate navigation tabs; search form and full profile remain in one directory',()=>{
  const source=readFileSync(new URL('../Jobmitra_Unified_Workspace_V12_Companies_Integrated (1).html',import.meta.url),'utf8');
  let markup;traverse(parse(source.match(/<script>([\s\S]*)<\/script>/)[1]),{AssignmentExpression(p){if(p.node.left.object?.name==='candidateShadow'&&p.node.left.property?.name==='innerHTML')markup=p.node.right.value;}});
  const output=candidateDeskMarkup(markup);
  const nav=output.slice(output.indexOf('<div aria-label="Candidate Desk sections"'),output.indexOf('<section class="hidden" id="poolView">'));
- assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map(m=>m[1]),['dashboard','candidates','paste','pool','resumes']);
+ assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map(m=>m[1]),['dashboard','candidates','pool','resumes']);
  assert.ok(!nav.includes('more-tabs'));assert.ok(!output.includes('id="searchView"'));assert.ok(!output.includes('id="resetBtn"'));
  const directory=output.slice(output.indexOf('id="candidatesView"'),output.indexOf('id="resumesView"'));
  for(const id of ['searchForm','query','location','notice','availability','salaryBasis','resultsList','detailPanel','candidateProfileScreen'])assert.ok(directory.includes(`id="${id}"`),id);

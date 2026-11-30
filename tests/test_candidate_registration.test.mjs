@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {yearsToMonths,uniqueSkills} from '../src/jobmitra/static/ats_v2/candidate-registration.mjs';
+import {yearsToMonths,uniqueSkills,finishRegistration} from '../src/jobmitra/static/ats_v2/candidate-registration.mjs';
 import {contactIdentity,installCandidateIdentity} from '../src/jobmitra/static/ats_v2/candidate-identity.mjs';
 
 test('decimal years become whole months; existing month representations round-trip without loss',()=>{
@@ -34,4 +34,18 @@ test('typing is debounced and a changed contact cannot reuse a pending no-match 
  native.api=()=>new Promise(resolve=>release=resolve);
  const checked=guard.errors();phone.value='9876543212';guard.changed();release({matches:[]});
  assert.match((await checked)[0].message,/changed/);guard.dispose();
+});
+
+test('registration, resume and attachment retries resume after the last confirmed step',async()=>{
+ const state={};let created=0,uploaded=0,attached=0,finished=0;
+ const steps={register:async()=>{created++;return 72;},upload:async()=>{if(++uploaded===1)throw Error('upload unavailable');},attach:async()=>{if(++attached===1)throw Error('attachment unavailable');},finish:async()=>{finished++;}};
+ await assert.rejects(finishRegistration(state,steps),/upload/);assert.equal(state.id,'72');
+ await assert.rejects(finishRegistration(state,steps),/attachment/);assert.equal(state.uploaded,true);
+ assert.equal(await finishRegistration(state,steps),'72');assert.deepEqual([created,uploaded,attached,finished],[1,2,2,1]);
+ await finishRegistration(state,steps);assert.deepEqual([created,uploaded,attached,finished],[1,2,2,2]);
+});
+test('attaching a duplicate candidate uses its existing identity without registration or resume writes',async()=>{
+ const state={id:'19',uploaded:true};let attached=0;
+ await finishRegistration(state,{register:async()=>{throw Error('must not create');},upload:async()=>{throw Error('must not upload');},attach:async id=>{assert.equal(id,'19');attached++;},finish:async()=>{}});
+ assert.equal(attached,1);
 });

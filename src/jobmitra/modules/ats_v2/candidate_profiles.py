@@ -184,6 +184,13 @@ def _reviewed_extra(candidate, profile_json, registration_json, evidence):
         extra.update(json.loads(profile_json))
     if registration_json:
         original = json.loads(registration_json)
+        if isinstance(original.get("professional_extras"), dict):
+            try:
+                registered = Extra.model_validate(original["professional_extras"])
+                for key, value in registered.model_dump(mode="json", exclude_none=True).items():
+                    extra.setdefault(key, value)
+            except ValueError:
+                pass  # Historical evidence is preserved without coercing invalid extras.
         months = original.get("experience_months")
         if (
             "experience_months" not in extra

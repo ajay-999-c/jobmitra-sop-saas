@@ -2,7 +2,6 @@ import {uuid,sha256} from './crypto.mjs';
 // Additive Candidate Desk controls, scoped to the approved candidate Shadow DOM.
 import {parsedResume} from './parsed-resume.mjs';
 import {submitCreation,nativeFieldErrors} from './creation-forms.mjs';
-import {mountCandidatePaste} from './candidate-paste.mjs';
 const coreGroups=[
  ['Personal & contact',[['full_name','Full name'],['phone','Mobile number'],['email','Email','email'],['links','Professional links','links'],['current_city','Current location'],['preferred_cities','Preferred locations','list']]],
  ['Professional',[['job_title','Current job title'],['current_employer','Current / last employer'],['experience_years','Experience years','number'],['qualification','Qualification'],['primary_domain','Domain'],['skills','Skills','list'],['professional_summary','Professional summary','textarea'],['availability','Availability','availability'],['source','Candidate source','source']]],
@@ -118,19 +117,12 @@ export function installCandidateDesk(native,bridge){
   root.querySelectorAll('[data-resume-download]').forEach(b=>b.onclick=()=>native.run(async()=>{await native.authorize();const response=await fetch(`/api/ats-v2/candidates/${cid}/resumes/${b.dataset.resumeDownload}/download`,{credentials:'same-origin'});if(!response.ok)throw Error('Document download was not authorized or verified.');const blob=await response.blob(),bytes=await blob.arrayBuffer(),hash=await sha256(bytes),record=native.snapshot.resumes.find(r=>String(r.id)===b.dataset.resumeDownload);if(hash!==record.sha256)throw Error('Downloaded document checksum differs.');const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=record.original_filename||'resume';a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);},bridge.toast));
   root.querySelectorAll('[data-resume-current]').forEach(b=>b.onclick=()=>native.run(async()=>{await native.authorize();const current=native.snapshot.resumes.find(r=>String(r.candidate_id)===String(cid)&&r.resume_kind===b.dataset.resumeKind&&r.is_current);await native.api(`${apiBase}/candidates/${cid}/resumes/${b.dataset.resumeCurrent}/current`,{actor_name:native.actor,expected_current_id:current?.id||null},'POST',b);await native.refresh();bridge.profile(cid,'resumes');bridge.toast('Current version persisted; all earlier files retained.');},bridge.toast));
  }
- function foundit(){
-  const view=$('reservedView');let host=$('nativeFoundit');if(host){host.hidden=false;return;}
-  host=document.createElement('section');host.id='nativeFoundit';view.append(host);
-  mountCandidatePaste({host,native,bridge,fields,values});
- }
  function section(next){
   if(next!=='candidates'){unlock();panel.classList.remove('mobile-open');$('detailUnderlay').classList.remove('mobile-open');}
-  const placeholder=$('reservedTitle').parentElement;placeholder.hidden=next==='paste';const host=$('nativeFoundit');if(host)host.hidden=next!=='paste';if(next==='paste')foundit();
-
   const url=new URL(location.href);if(url.pathname!=='/workspace-v12/candidates')return;const before=url.href;if(next==='candidates')url.searchParams.delete('section');else url.searchParams.set('section',next);if(before!==url.href&&!historyNavigation)history.pushState({},'',url);
  }
  window.addEventListener('popstate',()=>{if(location.pathname==='/workspace-v12/candidates'){historyNavigation=true;bridge.tab(new URL(location.href).searchParams.get('section')||'candidates');historyNavigation=false;}});
  queueMicrotask(()=>{const url=new URL(location.href);if(url.pathname==='/workspace-v12/candidates'){historyNavigation=true;bridge.tab(url.searchParams.get('section')||'candidates');if(url.searchParams.has('candidate_id'))bridge.profile(url.searchParams.get('candidate_id'),'overview');if(url.searchParams.get('register')==='1')bridge.registration();historyNavigation=false;}else bridge.tab('candidates');});
  const describe=value=>value&&typeof value==='object'?Object.entries(value).filter(([,v])=>v!=null&&v!=='').map(([k,v])=>k.replaceAll('_',' ')+': '+(typeof v==='object'?JSON.stringify(v):v)).join(' · '):String(value??'');
- return{remember,opened,closed,edit,resumeHTML,bindResume,section,describe,parsedHTML:parsed.html,bindParsed:parsed.bind};
+ return{fields,values,remember,opened,closed,edit,resumeHTML,bindResume,section,describe,parsedHTML:parsed.html,bindParsed:parsed.bind};
 }

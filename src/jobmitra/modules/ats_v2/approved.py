@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from . import candidates, jobs, resumes, unified
 from . import request_receipts as receipts
+from .candidate_profiles import Extra
 from .candidate_schemas import CandidateCreate, CandidatePatch
 from .common import AtsError, event_record, one, utc_now
 from .database import begin_read, insert_result, transaction
@@ -25,6 +26,7 @@ class Registration(Input):
     allow_duplicate: bool = False
     source_label: str = Field(default="Other", max_length=100)
     notice_text: str = Field(default="", max_length=300)
+    professional_extras: Extra | None = None
     experience_months: int | None = Field(default=None, ge=0, le=1200)
     registration_purpose: str | None = Field(default=None, max_length=2000)
     filename: str | None = Field(default=None, max_length=255)
@@ -41,7 +43,12 @@ def register(engine, data, root):
                 f"Please select the {prefix} salary period.",
                 code=f"{prefix.upper()}_SALARY_PERIOD_REQUIRED",
             )
+    extra = data.professional_extras
     months = data.experience_months
+    if extra and extra.experience_months is not None:
+        if months is not None and months != extra.experience_months:
+            raise AtsError("Experience month values disagree.")
+        months = extra.experience_months
     if (
         months is not None
         and data.candidate.experience_years is not None
@@ -54,7 +61,9 @@ def register(engine, data, root):
     values["candidate_code"] = "ATS-" + uuid4().hex[:16].upper()
     path = None
     request_data = data.model_dump(mode="json")
-    if months is None:
+    if data.professional_extras is None:
+        request_data.pop("professional_extras")
+    if data.experience_months is None:
         request_data.pop("experience_months")  # Preserve existing receipt replay digests.
     if data.file_base64:
         try:
@@ -113,6 +122,15 @@ def register(engine, data, root):
                             "registration_purpose": data.registration_purpose or None,
                             **({"experience_months": months} if months is not None else {}),
                             "separate_identity_confirmed": data.allow_duplicate,
+                            **(
+                                {
+                                    "professional_extras": extra.model_dump(
+                                        mode="json", exclude_none=True
+                                    )
+                                }
+                                if extra is not None
+                                else {}
+                            ),
                         }
                     ),
                 },
