@@ -25,7 +25,7 @@ function setTab(next,load=true){
  if(next==='candidates'){closeCandidateHistory(false);if(load)result=search(false);}else native.candidateDirectory?.suspend();
  if(next==='dashboard')result=renderDashboard();
  if(next==='pool')renderPool();if(next==='resumes')renderResumes();
- native.candidateDesk?.section(next);window.scrollTo({top:0,behavior:'smooth'});return result;
+ native.candidateDesk?.section(next);if(!hostCandidate.hidden)window.scrollTo({top:0,behavior:'smooth'});return result;
 }
 function closeCandidateHistory(refresh=true){
  activeProfileCandidate=null;$('#candidateProfileScreen').classList.add('hidden');$('#candidateProfileScreen').innerHTML='';$('#candidateTable').classList.remove('hidden');
@@ -49,3 +49,5 @@ function renderDashboard(){return native.candidateRegisters.dashboard();}
 function renderCandidates(){return search(false);}
 
 function saveRegistration(e){return native.candidateRegistration.submit(e);}
+
+function expLabel(years){return formatExperienceYears(years,'Experience not recorded');}

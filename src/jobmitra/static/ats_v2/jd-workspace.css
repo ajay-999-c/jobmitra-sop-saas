@@ -28,6 +28,15 @@ header{gap:24px}.demo{margin-left:auto}.sync-status{font-size:11px;color:#35764b
 :host .jd-editor .control{min-height:36px;box-shadow:none;border-radius:6px}
 :host .jd-editor .full-jd-content{padding:18px}
 :host .jd-dashboard-table{min-width:1100px}.jd-dashboard-table button.jd-open{border:0;padding:0;background:transparent;white-space:normal;text-align:left;font-weight:700}
+/* Deadline tone owns the entire row, including hover/selection; selection is an outline. */
+:host .jd-dashboard-table tr.jobrow{--jd-deadline-bg:#f3f4f6;--jd-deadline-ink:#475569}
+:host .jd-dashboard-table tr.jobrow[data-deadline=unset]{--jd-deadline-bg:#fff;--jd-deadline-ink:#475569}
+:host .jd-dashboard-table tr.jobrow[data-deadline=track]{--jd-deadline-bg:#eef8f1;--jd-deadline-ink:#216343}
+:host .jd-dashboard-table tr.jobrow[data-deadline=due]{--jd-deadline-bg:#fff8df;--jd-deadline-ink:#80600f}
+:host .jd-dashboard-table tr.jobrow[data-deadline=overdue]{--jd-deadline-bg:#fff0f0;--jd-deadline-ink:#9b303b}
+:host .jd-dashboard-table tr.jobrow,:host .jd-dashboard-table tr.jobrow:hover,:host .jd-dashboard-table tr.jobrow[aria-selected=true],:host .jd-dashboard-table tr.jobrow>td{background:var(--jd-deadline-bg)!important}
+:host .jd-dashboard-table tr.jobrow .jd-open,:host .jd-dashboard-table tr.jobrow td:last-child .pill{color:var(--jd-deadline-ink);font-weight:750}
+:host .jd-dashboard-table tr.jobrow[aria-selected=true]{outline:1px solid #8b9ab0;outline-offset:-1px}
 :host .jd-dashboard-table .recruiter{max-width:180px;white-space:normal}.jd-dashboard-table .jd-row-target{display:block}
 :host .jd-dashboard-pages{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;border:0}.jd-dashboard-pages label{display:flex;align-items:center;gap:7px;white-space:nowrap}.jd-dashboard-pages .control{width:auto;min-width:70px;display:inline-block}.jd-dashboard-pages span{white-space:nowrap}
 :host .jd-dashboard-status{padding:10px 15px;font-size:12px;color:var(--muted)}

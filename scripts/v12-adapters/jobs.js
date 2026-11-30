@@ -24,7 +24,7 @@ async function confirmJoined(cid){return native.run(async()=>{const c=draft.cand
 function joinedAt(c){return c.joinedOn?c.joinedOn+'T12:00:00+05:30':null;}
 function recordJDEvent(){throw Error('A canonical service must record the action before reporting success.');}
 function renderDashboard(){
- native.jdDashboard ||= installJDDashboard(native,{root:jdShadow,target:targetState,created:createdDate,date:dateLabel,open:id=>native.run(async()=>{await switchJob(String(id));},toast)});
+ native.jdDashboard ||= installJDDashboard(native,{root:jdShadow,selected:()=>selectedId,target:targetState,created:createdDate,date:dateLabel,open:id=>native.run(async()=>{await switchJob(String(id));},toast)});
  return native.jdDashboard.render();
 }
 function cleanJD(){
@@ -42,9 +42,6 @@ function header(){
  el('statusPill').className='status '+({ACTIVE:'green',ON_HOLD:'amber',CLOSED:'red'}[draft.status]||'neutral');
  el('statusPill').textContent=({ACTIVE:'Active',DRAFT:'Draft',ON_HOLD:'On hold',CLOSED:'Closed'})[draft.status]||'Draft';
  el('topSaveBtn').hidden=true;
- let register=el('registerPipelineCandidate');if(!register){register=jdShadow.ownerDocument.createElement('button');register.id='registerPipelineCandidate';register.type='button';register.className='btn primary';register.textContent='＋ Register Candidate';el('jdTargetSummary').before(register);}
- register.hidden=!hasJob||view!=='pipeline';register.disabled=draft.status!=='ACTIVE'||detailsDirty()||workflowDirty();
- register.onclick=()=>native.run(async()=>{const context={id:String(draft.id),title:draft.title,company:draft.company};await window.JobmitraUnified.show('candidate');window.JobmitraUnifiedCandidate.registerForJD(context);},toast);
  let close=el('closeRequirementBtn');if(!close){close=jdShadow.ownerDocument.createElement('button');close.id='closeRequirementBtn';close.type='button';close.className='btn secondary small';close.textContent='Close JD';el('statusPill').after(close);}
  close.hidden=!hasJob||draft.status==='CLOSED'||view==='dashboard';close.disabled=detailsDirty()||workflowDirty();close.title=close.disabled?'Save or discard unsaved changes before closing this JD':'';
  close.onclick=()=>{const pending=draft.candidates.filter(c=>!['JOINED','NOT_SELECTED','NOT_JOINED','SELECTION_CANCELLED'].includes(stageOf(c))).length;showModal({title:'Close this JD?',description:`${draft.title} · ${pending} candidates still awaiting a recruitment outcome`,items:[{title:'History is retained',text:'Closing prevents new recruitment actions. Candidate records, recruitment history and applicable placement milestones remain available.'}],confirmLabel:'Confirm Close JD',onConfirm:()=>native.run(async()=>{await native.authorize();const reason=prompt('Reason for closing this JD');if(!reason?.trim())throw Error('A closure reason is required.');const owner={};await native.api(`/api/v12/approved/jobs/${draft.id}/close`,{idempotency_key:native.key(owner),expected_revision:draft.revision,reason,confirmed:true},'POST',owner);closeModal();await native.refreshJD(draft.id,{force:true});toast('JD closed explicitly. Recruitment history retained.');},toast)});};

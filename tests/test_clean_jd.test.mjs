@@ -11,11 +11,11 @@ test('eligibility keeps blocked profiles visible and current-JD links distinct',
  for(const eligibility of ['PLACED_LOCKED','SELECTED_ON_HOLD'])assert.match(allocation({id:5,can_allocate:false,allocation_eligibility:eligibility},job).reason,/joining|Selected/);
  assert.equal(allocation({id:5,can_allocate:true},{...job,status:'CLOSED'}).allowed,false);
 });
-test('salary and experience keep recorded precision, basis, period and unknowns',()=>{
+test('salary keeps recorded precision and experience uses compact display formatting',()=>{
  assert.equal(salaryLabel({expected_salary_inr:'123456.789',expected_salary_period:'ANNUAL',expected_salary_basis:'GROSS'}),'₹1,23,456.789 / year · gross');
  assert.equal(salaryLabel({}),'Not recorded');
  assert.match(salaryLabel({expected_salary_inr:0}),/period not recorded · basis not recorded/);
- assert.equal(experienceLabel({experience_months:38}),'3 yr 2 mo');
+ assert.equal(experienceLabel({experience_months:38}),'3.17 yr');
  assert.equal(experienceLabel({}),'Not recorded');
 });
 test('stage filters retain distinct closures and advanced history',()=>{

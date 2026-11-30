@@ -21,6 +21,7 @@ export function cleanJDStyles(){
  return '/* Generated from immutable clean JD reference. */\n'+scope(css)+`
 .jd-clean-header .hero{margin-bottom:18px!important;flex-direction:row}
 .jd-clean .btn{box-shadow:none}
+.jd-clean #cleanSearchForm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.jd-clean #cleanSearchForm .searchfield{flex:1;min-width:180px}.jd-clean #registerPipelineCandidate{margin-left:auto;flex-shrink:0}.jd-clean #cleanSearchForm>.btn{min-height:38px}
 .jd-clean .group{flex:0 0 auto}
 .jd-clean .stage{width:138px;min-width:138px;max-width:138px;height:114px;min-height:114px;max-height:114px;flex:0 0 138px;display:grid;grid-template-rows:32px 25px 14px;gap:0;align-content:space-between}
 .jd-clean .stage-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere;line-height:16px;height:32px;min-height:32px;max-height:32px;min-width:0}

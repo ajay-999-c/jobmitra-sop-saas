@@ -28,6 +28,8 @@ Existing profile editing and records are unchanged.
 - Both paths share the same contact matcher and debounce controller. Names alone
   never block registration. Backend contact checks remain authoritative.
 - JD registration captures the canonical JD ID, job title and company at open.
+  The Candidate Pool search toolbar opens the modal over JD Tracking, retaining
+  the selected JD, stage, query and scroll position on success, Cancel or Close.
   `Save & Add to JD` calls the existing `/jobs/{id}/attach` adapter. Its canonical
   Pool-to-Contact initialization and already-attached behavior are unchanged.
 - A confirmed candidate ID is retained through upload/attachment/refresh failure.
@@ -35,6 +37,8 @@ Existing profile editing and records are unchanged.
   without another registration. Server receipts protect uncertain retries.
   If the browser is closed, the existing profile/duplicate lookup provides the
   recovery path; no candidate is deleted to compensate for an attachment failure.
+- An explicit `View Existing Profile` from a JD opens a separate tab so that the
+  current JD and registration draft remain in place.
 - `Add Existing Candidate to JD` attaches only that existing canonical identity;
   it never copies profile fields or uploads a replacement resume.
 

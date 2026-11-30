@@ -2,6 +2,7 @@ import {native} from "./approved-api.mjs";
 import {installWorkspaceSelectors} from "./workspace-selectors.mjs";
 import {installCandidateDesk} from "./candidate-desk.mjs";
 import {installCandidateRegistration,yearsToMonths} from "./candidate-registration.mjs";
+import {formatExperienceYears} from "./candidate-format.mjs";
 import {installCandidateDirectory,candidateResult} from "./candidate-directory.mjs";
 import {installCandidateRegisters,registrationDate} from "./candidate-registers.mjs";
 export function mount({hostCompanies,hostCandidate,hostJD,candidateShadow,jdShadow,companyShadow,activate}){
@@ -23,7 +24,7 @@ function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('sh
 function candidate(id){return candidates.find(x=>x.id===id)}
 function job(id){return jobs.find(x=>x.id===id)}
 function abbreviate(s){return String(s||'?').split(' ').slice(0,2).map(x=>x[0]).join('').toUpperCase()}
-function expLabel(years){if(years==null)return 'Experience not recorded';const months=Math.round(Number(years)*12),y=Math.floor(months/12),m=months%12;return [y?y+' yr':'',m?m+' mo':''].filter(Boolean).join(' ')||'Fresher'}
+function expLabel(years){return formatExperienceYears(years,'Experience not recorded');}
 function money(c){if(!c.salary||c.salary.amount==null)return 'Not recorded';let value=String(c.salary.amount);if(/[eE]/.test(value))value=Number(value).toLocaleString('en-IN',{useGrouping:false,maximumFractionDigits:20});const [whole,fraction]=value.split('.'),head=whole.slice(0,-3),amount=whole.length>3?head.replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+whole.slice(-3):whole;return '₹'+amount+(fraction?'.'+fraction:'')+' / '+(c.salary.period==='MONTHLY'?'month':c.salary.period==='ANNUAL'?'year':'period not recorded')+' ('+String(c.salary.basis||'UNKNOWN').replace('_','-').toLowerCase()+')';}
 function norm(s){return String(s??'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
 function keywords(){const q=$('#query').value.trim();if(!q)return[];if(/[,;]/.test(q))return q.split(/[,;]+/).map(s=>s.trim()).filter(Boolean);if(candidates.some(c=>matchesText(c,q)))return [q];const words=q.split(/\s+/).filter(x=>x.length>1&&!['and','with','for','or','the'].includes(x.toLowerCase()));return words.length?words:[q]}
@@ -265,7 +266,7 @@ function clearLocalDocumentLibrary(){throw Error('Preserved server documents can
  if(next==='candidates'){closeCandidateHistory(false);if(load)result=search(false);}else native.candidateDirectory?.suspend();
  if(next==='dashboard')result=renderDashboard();
  if(next==='pool')renderPool();if(next==='resumes')renderResumes();
- native.candidateDesk?.section(next);window.scrollTo({top:0,behavior:'smooth'});return result;
+ native.candidateDesk?.section(next);if(!hostCandidate.hidden)window.scrollTo({top:0,behavior:'smooth'});return result;
 }
  function resetFilters(load=true){
  for(const id of ['query','location','expMin','expMax','minSalary','maxSalary','notice','availability'])$('#'+id).value='';
@@ -283,7 +284,7 @@ function clearLocalDocumentLibrary(){throw Error('Preserved server documents can
  $('#resetBtn')?.addEventListener('click',()=>native.run(async()=>{await native.refresh();resetFilters();toast('Canonical records reloaded. Preserved documents were not deleted.');},toast));
 
  window.JobmitraUnifiedCandidate={
-   showCandidateHistory:(id)=>showCandidateHistory(id),registerForJD:job=>native.candidateRegistration.open({job}),showForPool:async(id)=>{resetFilters(false);const c=candidate(String(id));$('#query').value=c?.email||c?.phone||c?.name||'';await setTab('candidates');selectCandidate(String(id));},
+   showCandidateHistory:(id)=>showCandidateHistory(id),registerForJD:job=>native.candidateRegistration.open({job}),ensureDirectoryLoaded:()=>{if(tab==='candidates'&&!activeProfileCandidate&&!native.candidateDirectory.loaded&&!native.candidateDirectory.loading)return search(false);},showForPool:async(id)=>{resetFilters(false);const c=candidate(String(id));$('#query').value=c?.email||c?.phone||c?.name||'';await setTab('candidates');selectCandidate(String(id));},
    openTab:(which)=>setTab(which),
    refreshJobs:()=>{const list=window.JobmitraUnifiedJD?.getJobs?.();if(list?.length){const merged=new Map(jobs.map(j=>[j.id,j]));for(const j of list)merged.set(j.id,{...(merged.get(j.id)||{}),...j});jobs.splice(0,jobs.length,...merged.values());if(!jobs.some(j=>j.id===selectedJob&&j.status==='ACTIVE'))selectedJob=jobs.find(j=>j.status==='ACTIVE')?.id||null;if(!jobs.some(j=>j.id===poolJob&&j.status==='ACTIVE'))poolJob=selectedJob;renderDetails();if(tab==='pool')renderPool();}},
    getCandidateById:(id)=>{const c=candidates.find(x=>x.id===id);return c?{id:c.id,name:c.name,email:c.email||'',title:c.title,years:c.years,notice:c.notice,noticeText:c.noticeText||'',salary:c.salary,currentSalary:c.currentSalary,location:c.location}:null;},
