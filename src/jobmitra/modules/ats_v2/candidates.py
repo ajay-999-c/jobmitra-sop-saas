@@ -10,7 +10,7 @@ from jobmitra.modules.candidates.schemas import mobile_key
 from . import request_receipts as receipts
 from .candidate_schemas import CandidateCreate, CandidatePatch, SearchParams
 from .common import AtsError, one
-from .database import insert_result, transaction
+from .database import begin_read, insert_result, transaction
 
 JSON_FIELDS = {
     "skills": "skills_json",
@@ -264,7 +264,20 @@ def _like(value):
 
 
 def search_candidates(engine, params: SearchParams, *, include_names=False):
-    clauses, bindings, scores = ["c.is_active=1"], {}, []
+    from .candidate_registers import Filters
+    from .candidate_registers import clauses as registration_clauses
+
+    registration, bindings, calendar = registration_clauses(
+        Filters(
+            period=params.period,
+            date_from=params.date_from,
+            date_to=params.date_to,
+            source=params.source,
+        )
+    )
+    clauses, scores = [registration], []
+    if not params.include_inactive:
+        clauses.append("c.is_active=1")
     evidence = "COALESCE(c.search_text,'')"
     if include_names:
         evidence = "(COALESCE(c.search_text,'') || ' ' || lower(c.full_name))"
@@ -366,8 +379,10 @@ def search_candidates(engine, params: SearchParams, *, include_names=False):
         "relevance": "relevance DESC,c.updated_at DESC,c.id DESC",
         "recent": "c.updated_at DESC,c.id DESC",
         "experience": "c.experience_years DESC,c.updated_at DESC,c.id DESC",
+        "registered": "julianday(c.created_at) DESC,c.id DESC",
     }[params.sort]
     with engine.connect() as conn:
+        begin_read(conn)
         total = conn.scalar(text(f"SELECT count(*) FROM candidates c WHERE {where}"), bindings)
         rows = conn.execute(
             text(
@@ -385,4 +400,11 @@ def search_candidates(engine, params: SearchParams, *, include_names=False):
         for item in items:
             item["participation"] = participation_rows.get(item["id"], [])
             item.update(eligibility_rows.get(item["id"], {}))
-    return {"items": items, "total": total, "page": params.page, "page_size": params.page_size}
+    return {
+        "items": items,
+        "total": total,
+        "page": params.page,
+        "page_size": params.page_size,
+        "pages": max(1, (total + params.page_size - 1) // params.page_size),
+        "calendar": calendar,
+    }

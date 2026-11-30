@@ -124,13 +124,13 @@ export function installCandidateDesk(native,bridge){
   mountCandidatePaste({host,native,bridge,fields,values});
  }
  function section(next){
-  if(next!=='search'){unlock();panel.classList.remove('mobile-open');$('detailUnderlay').classList.remove('mobile-open');}
+  if(next!=='candidates'){unlock();panel.classList.remove('mobile-open');$('detailUnderlay').classList.remove('mobile-open');}
   const placeholder=$('reservedTitle').parentElement;placeholder.hidden=next==='paste';const host=$('nativeFoundit');if(host)host.hidden=next!=='paste';if(next==='paste')foundit();
-  if(next==='domains'){$('reservedTitle').textContent='Domain Catalog · V12 replacement pending';const p=$('reservedView').querySelector('p');if(p)p.textContent='The legacy catalog and backend APIs are preserved. A native V12 catalog editor requires separate scope; this control does not leave V12.';}
-  const url=new URL(location.href);if(url.pathname!=='/workspace-v12/candidates')return;const before=url.href;if(next==='search')url.searchParams.delete('section');else url.searchParams.set('section',next);if(before!==url.href&&!historyNavigation)history.pushState({},'',url);
+
+  const url=new URL(location.href);if(url.pathname!=='/workspace-v12/candidates')return;const before=url.href;if(next==='candidates')url.searchParams.delete('section');else url.searchParams.set('section',next);if(before!==url.href&&!historyNavigation)history.pushState({},'',url);
  }
- window.addEventListener('popstate',()=>{if(location.pathname==='/workspace-v12/candidates'){historyNavigation=true;bridge.tab(new URL(location.href).searchParams.get('section')||'search');historyNavigation=false;}});
- queueMicrotask(()=>{const url=new URL(location.href);if(url.pathname==='/workspace-v12/candidates'){historyNavigation=true;bridge.tab(url.searchParams.get('section')||'search');if(url.searchParams.has('candidate_id'))bridge.profile(url.searchParams.get('candidate_id'),'overview');if(url.searchParams.get('register')==='1')bridge.registration();historyNavigation=false;}});
+ window.addEventListener('popstate',()=>{if(location.pathname==='/workspace-v12/candidates'){historyNavigation=true;bridge.tab(new URL(location.href).searchParams.get('section')||'candidates');historyNavigation=false;}});
+ queueMicrotask(()=>{const url=new URL(location.href);if(url.pathname==='/workspace-v12/candidates'){historyNavigation=true;bridge.tab(url.searchParams.get('section')||'candidates');if(url.searchParams.has('candidate_id'))bridge.profile(url.searchParams.get('candidate_id'),'overview');if(url.searchParams.get('register')==='1')bridge.registration();historyNavigation=false;}else bridge.tab('candidates');});
  const describe=value=>value&&typeof value==='object'?Object.entries(value).filter(([,v])=>v!=null&&v!=='').map(([k,v])=>k.replaceAll('_',' ')+': '+(typeof v==='object'?JSON.stringify(v):v)).join(' · '):String(value??'');
  return{remember,opened,closed,edit,resumeHTML,bindResume,section,describe,parsedHTML:parsed.html,bindParsed:parsed.bind};
 }

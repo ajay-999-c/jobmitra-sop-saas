@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -141,12 +142,22 @@ class SearchParams(BaseModel):
     include_unknown_experience: bool = True
     include_unknown_salary: bool = True
     include_unknown_notice: bool = True
-    sort: Literal["relevance", "recent", "experience"] = "relevance"
+    sort: Literal["relevance", "recent", "experience", "registered"] = "relevance"
+    period: Literal["ALL", "TODAY", "WEEK", "MONTH", "YEAR", "CUSTOM"] = "ALL"
+    date_from: date | None = None
+    date_to: date | None = None
+    source: Source | None = None
+    include_inactive: bool = False
     page: int = Field(default=1, ge=1, le=1000000)
     page_size: int = Field(default=20, ge=1, le=100)
 
     @model_validator(mode="after")
     def range_order(self):
+        from .candidate_registers import Filters
+
+        Filters(
+            period=self.period, date_from=self.date_from, date_to=self.date_to, source=self.source
+        )
         if (
             self.experience_min is not None
             and self.experience_max is not None
