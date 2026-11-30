@@ -21,6 +21,118 @@ Manual Uvicorn under an Administrator is not LocalSystem. The message
 `Windows Gmail requires the NSSM LocalSystem identity` is expected from that
 identity and must not be bypassed. Run checks under the service identity below.
 
+## Consolidated Administrator setup (recommended)
+
+Use the complete [setup_windows_gmail.ps1](../scripts/setup_windows_gmail.ps1)
+instead of executing the manual blocks below as well. It wraps the existing
+`protect_windows_gmail.py` helper; no application/storage policy is changed.
+Copy the reviewed script into the Windows checkout's `scripts` directory if this
+local checkpoint has not yet been pushed. Open **Windows PowerShell 5.1 as
+Administrator**, then run:
+
+```powershell
+powershell.exe -NoProfile -File "C:\Users\PC\Documents\jobmitra-saas\jobmitra-sop-saas\scripts\setup_windows_gmail.ps1"
+```
+
+The defaults match the confirmed `JobmitraV12` service, checkout, original JSON
+sources, `D:\JobmitraData\secrets\gmail` directory and
+`http://192.168.1.51:8002`. If the office server IP changed, supply
+`-ServiceOrigin 'http://ACTUAL-OFFICE-IP:8002'`. The origin must resolve only to
+this Windows server and use the NSSM port. Existing Office LAN CIDRs/host settings
+must already permit this direct origin. The script does not change them. Do not
+disable execution policy, signature requirements or antivirus to run it; use the
+organization's approved script distribution/signing process if required.
+
+The script:
+
+1. Confirms elevated Administrator, NSSM LocalSystem identity and this checkout's
+   actual `.venv\Scripts\python.exe`. It serializes setup runs and stops only
+   `JobmitraV12`, refusing an unrelated listener on its port.
+2. Resolves the actual NSSM `--env-file` (or checkout `.env`). Gmail settings in
+   NSSM/machine environment cause a safe stop: reconcile those privately first
+   rather than editing an ineffective ENV file. Other service overrides are
+   reproduced under LocalSystem. Only Gmail ENV settings change; an independent
+   dotenv comparison verifies all other effective file settings remain unchanged.
+3. Checks the Google runtime imports in the service interpreter, uses
+   `uv sync --locked` if imports are missing, and runs `uv pip check` when uv is
+   available. It displays no raw installer/ENV output. No `google-auth-oauthlib`
+   dependency is needed to use an existing refresh token.
+4. Keeps Gmail disabled while pinning/validating NTFS paths against reparse and
+   hard-link substitution, changing the Gmail directory and source files to
+   protected SYSTEM/Admins-only ACLs with SYSTEM ownership, and comparing source
+   SHA-256 hashes. No source JSON is rewritten, deleted, moved or printed.
+5. Runs the existing enrollment helper in a one-time LocalSystem scheduled task.
+   New outputs are `gmail_credentials.dpapi.json` and `gmail_token.dpapi.json` in
+   the same private Gmail directory. DPAPI is CurrentUser under SYSTEM, never
+   machine-wide. Existing encrypted outputs are decrypted and validated, never
+   overwritten by enrollment; a retry can fill only a missing compatible output.
+6. Checks OAuth client/token compatibility and send-only scope, exercises secure
+   encrypted persistence with a new disposable probe, then **forces an OAuth token
+   refresh** without calling Gmail send. Normal refresh can atomically update the
+   managed encrypted runtime token. A newly encrypted recovery file is retained
+   if a refreshed token cannot be persisted; originals remain byte-identical.
+7. Only after all checks pass, enables `windows_office`/`live`, clears test-recipient
+   redirection, starts NSSM and verifies `/health/ready`, `/api/ats-v2/health` and
+   `/api/v12/gmail/status`. It verifies the listener is a LocalSystem descendant of
+   this NSSM service. The configured office PostgreSQL target is verified without
+   connecting during enrollment; health/startup perform existing read-only checks.
+
+No email is sent, no database record is changed, and no BitLocker/full-drive
+encryption check is required. During the final service restart the application
+becomes available to office users, so coordinate a brief maintenance window and
+avoid user submissions until setup reports PASS.
+
+On a mandatory-check failure, the script attempts to leave Gmail disabled and
+the service stopped. It reports if disabling the ENV failed, retains credentials
+and any encrypted outputs/recovery files, and never restores over a credential.
+Sanitized reports live under `D:\JobmitraData\secrets\gmail\setup-<random>\result.json`;
+only stage/type/error codes are included. A failed task named
+`Jobmitra-Gmail-Setup-<random>` is retained for inspection; successful tasks are
+removed. Do not delete encrypted recovery files or rerun blindly after a forced
+termination during refresh. If a report names a recovery file, review/recover its
+token securely before retrying; automatic token rollback is intentionally absent.
+
+**Remaining manual trust requirements:** the operator must confirm the source
+pair (and any existing encrypted output) was authorized as `jobmitra@gmail.com`.
+The existing `gmail.send` scope cannot independently read the Google account
+profile. A successful refresh proves the token works, not which human owns it.
+OAuth token-endpoint access, Task Scheduler, an already valid Office LAN policy,
+the existing office schema and a trusted NSSM checkout are required. Recruiter
+assignment is not authentication: live sending remains available to verified
+direct Office LAN users under the existing shared-access policy, without verified
+individual employee identity. Administrators/code/configuration editors remain
+trusted; DPAPI does not protect against a compromised LocalSystem process.
+
+### Previously exposed plaintext sources
+
+The confirmed inherited user read/modify permissions mean the refresh token could
+have been copied **or replaced**. This is potential exposure, not proof of theft;
+ACL repair/DPAPI enrollment cannot revoke previously copied tokens. Review Google
+account activity, revoke the exposed OAuth authorization and reauthorize the
+intended account; review/replace exposed client material as appropriate. Revoking
+a Google grant can invalidate other clients/tokens for the same project: coordinate
+the change. See [Google's OAuth security guidance](https://developers.google.com/identity/protocols/oauth2/resources/best-practices)
+and [revocation behavior](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
+
+If rotating before enrollment, preserve the original files and put the new trusted
+pair under distinct `.json` filenames in the same private Gmail directory, then
+pass `-SourceClient` and `-SourceToken`. The script also protects/hash-checks the two
+original filenames. It does not accept a mismatched existing encrypted pair or
+replace it with a rotated pair; that needs a separately reviewed rotation procedure.
+
+Retained originals remain plaintext with restricted ACLs; DPAPI encrypts only the
+new runtime/recovery files. Keep originals out of Git, ordinary-user backups and
+shared/cloud folders. Arrange separately approved encrypted archival/minimal
+retention and eventual secure disposal; this script does neither. DPAPI remains
+bound to the encrypting identity/machine, so do not assume copying encrypted files
+to another server is sufficient recovery. See [Microsoft DPAPI behavior](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata).
+
+Verification: focused Mac simulations cover non-overwriting complete/partial
+enrollment, mismatch rejection, unchanged raw sources, forced refresh, encrypted
+recovery and sanitized errors. PowerShell parsing, pure ENV conversion and embedded
+C# compilation are checked without calling Windows APIs. Native Windows 5.1 ACL,
+DPAPI, Task Scheduler and NSSM execution remain to be verified on the office server.
+
 ## 1. Stop the service and verify its actual interpreter
 
 Run all blocks in one Administrator PowerShell session. This runbook assumes the
