@@ -2,6 +2,7 @@ import {uuid,sha256} from './crypto.mjs';
 // Additive Candidate Desk controls, scoped to the approved candidate Shadow DOM.
 import {parsedResume} from './parsed-resume.mjs';
 import {submitCreation,nativeFieldErrors} from './creation-forms.mjs';
+import {mountCandidatePaste} from './candidate-paste.mjs';
 const coreGroups=[
  ['Personal & contact',[['full_name','Full name'],['phone','Mobile number'],['email','Email','email'],['links','Professional links','links'],['current_city','Current location'],['preferred_cities','Preferred locations','list']]],
  ['Professional',[['job_title','Current job title'],['current_employer','Current / last employer'],['experience_years','Experience years','number'],['qualification','Qualification'],['primary_domain','Domain'],['skills','Skills','list'],['professional_summary','Professional summary','textarea'],['availability','Availability','availability'],['source','Candidate source','source']]],
@@ -117,55 +118,14 @@ export function installCandidateDesk(native,bridge){
   root.querySelectorAll('[data-resume-download]').forEach(b=>b.onclick=()=>native.run(async()=>{await native.authorize();const response=await fetch(`/api/ats-v2/candidates/${cid}/resumes/${b.dataset.resumeDownload}/download`,{credentials:'same-origin'});if(!response.ok)throw Error('Document download was not authorized or verified.');const blob=await response.blob(),bytes=await blob.arrayBuffer(),hash=await sha256(bytes),record=native.snapshot.resumes.find(r=>String(r.id)===b.dataset.resumeDownload);if(hash!==record.sha256)throw Error('Downloaded document checksum differs.');const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=record.original_filename||'resume';a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);},bridge.toast));
   root.querySelectorAll('[data-resume-current]').forEach(b=>b.onclick=()=>native.run(async()=>{await native.authorize();const current=native.snapshot.resumes.find(r=>String(r.candidate_id)===String(cid)&&r.resume_kind===b.dataset.resumeKind&&r.is_current);await native.api(`${apiBase}/candidates/${cid}/resumes/${b.dataset.resumeCurrent}/current`,{actor_name:native.actor,expected_current_id:current?.id||null},'POST',b);await native.refresh();bridge.profile(cid,'resumes');bridge.toast('Current version persisted; all earlier files retained.');},bridge.toast));
  }
- async function foundit(){
+ function foundit(){
   const view=$('reservedView');let host=$('nativeFoundit');if(host){host.hidden=false;return;}
-  host=document.createElement('section');host.id='nativeFoundit';host.className='profile-v9-card candidate-foundit';
-  host.innerHTML=`<h2>Foundit Paste</h2><p>Paste candidate profile details from Foundit to automatically populate the registration form.</p><label for="founditPaste">Foundit candidate profile</label><textarea class="control" id="founditPaste" maxlength="50000" placeholder="Paste copied Foundit candidate profile here..."></textarea><div class="profile-v9-inline" style="margin:12px 0"><button class="btn primary" id="parseFoundit" type="button">Parse Candidate Details</button><button class="btn outline" id="clearFoundit" type="button">Clear</button></div><div id="founditStatus" role="status"></div><div id="founditReview"></div>`;
-  view.append(host);
-  const clear=()=>{$('founditPaste').value='';$('founditReview').replaceChildren();$('founditStatus').textContent='';$('founditPaste').focus();};
-  $('clearFoundit').onclick=clear;
-  $('parseFoundit').onclick=async()=>{
-   const parse=$('parseFoundit');if(parse.disabled)return;parse.disabled=true;$('clearFoundit').disabled=true;
-   try{
-    await native.authorize();
-    if(!$('founditPaste').value.trim()){$('founditStatus').textContent='Paste a candidate profile first.';$('founditPaste').focus();return;}
-    const result=await native.api(apiBase+'/foundit/preview',{raw:$('founditPaste').value},'POST',{}),area=$('founditReview');
-    area.replaceChildren();$('founditStatus').textContent='Parsed draft only. Review and edit the details before Save Candidate.';
-    const title=document.createElement('h3');title.textContent='Review Candidate Details';area.append(title);
-    const limitations=document.createElement('p');limitations.className='candidate-native-notice';limitations.textContent='Only supported information is populated. Blank or ambiguous values need your review. Raw pasted text is not retained; a source checksum and reviewed fields are audited.';area.append(limitations);
-    for(const item of result.unmapped||[]){const p=document.createElement('p');p.textContent=item.field+': '+item.value+' — '+item.reason;area.append(p);}
-    const evidence=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Parsing evidence and ambiguities';evidence.append(summary);
-    for(const item of result.evidence){const p=document.createElement('p');p.textContent=item.field+': '+item.raw+' · '+item.note;evidence.append(p);}area.append(evidence);
-    const matches=document.createElement('div');matches.className='candidate-native-notice';area.append(matches);
-    const showMatches=list=>{matches.replaceChildren();matches.hidden=!list?.length;for(const match of list||[]){const row=document.createElement('p');row.textContent='Existing candidate matches '+(match.matched_fields||['phone/email']).join(' and ')+': '+match.full_name+'. ';const button=document.createElement('button');button.type='button';button.className='btn tiny outline';button.textContent='View Existing Candidate';button.onclick=()=>bridge.profile(String(match.id),'overview');row.append(button);matches.append(row);}};
-    showMatches(result.possible_matches);
-    const form=document.createElement('form');form.id='founditRegistrationForm';form.noValidate=true;form.className='candidate-complete';form.style.maxHeight='none';form.style.width='100%';
-    const body=document.createElement('div');body.className='edit-body';form.append(body);fields(body,result,true);area.append(form);
-    const footer=document.createElement('footer');footer.innerHTML='<details><summary>Separate person with matching contact details</summary><label>Separate-person justification (only if this is a different person)<textarea id="founditSeparateReason" class="control" maxlength="2000"></textarea></label></details><button class="btn primary" type="submit">Save Candidate</button>';form.append(footer);
-    form.onsubmit=async e=>{e.preventDefault();if(form.getAttribute('aria-busy')==='true')return;parse.disabled=true;$('clearFoundit').disabled=true;try{return await submitCreation(form,'candidate',async submission=>{
-     const errors=nativeFieldErrors(form);
-     for(const prefix of ['current','expected'])if(form.elements[prefix+'_salary_inr'].value!==''&&!form.elements[prefix+'_salary_period'].value)errors.push({field:prefix+'_salary_period',message:'Please select the '+prefix+' salary period.'});
-     if(!submission.validate(errors))return;
-     const v=values(body);for(const key of Object.keys(v.candidate))if(v.candidate[key]===null)delete v.candidate[key];v.candidate.source='FOUNDIT_PASTE';
-     const payload={...v,source_digest:result.source_digest,confirmed:true,separate_person_reason:$('founditSeparateReason').value,actor_name:await native.authorize()};
-     payload.idempotency_key=native.key(form,'foundit:'+JSON.stringify(payload));
-     const saved=await submission.request(native,apiBase+'/foundit/candidates',payload),cid=saved.candidate.id;
-     // A committed registration remains successful even if a subsequent refresh fails.
-     const success=document.createElement('section');success.className='candidate-native-notice';success.setAttribute('role','status');
-     const heading=document.createElement('h3');heading.textContent='Candidate Registered Successfully';success.append(heading);
-     const actions=document.createElement('div');actions.className='profile-v9-inline';
-     const profile=document.createElement('button');profile.type='button';profile.className='btn primary';profile.textContent='View Candidate Profile';
-     profile.onclick=()=>native.run(async()=>{await native.refresh();bridge.profile(String(cid),'overview');},message=>$('founditStatus').textContent=message);
-     const another=document.createElement('button');another.type='button';another.className='btn outline';another.textContent='Add Another Candidate';another.onclick=clear;actions.append(profile,another);success.append(actions);area.replaceChildren(success);$('founditStatus').textContent='';
-     try{await native.refresh();}catch{const warning=document.createElement('p');warning.textContent='The candidate was saved. The dashboard could not refresh; reload records or open the profile. Do not register this candidate again.';success.append(warning);}
-    },error=>{if(error.matches?.length)showMatches(error.matches);});}finally{parse.disabled=false;$('clearFoundit').disabled=false;}};
-   }catch(error){$('founditStatus').textContent=error.userFacing?error.message:'Unable to parse this profile. Please review the pasted text and try again.';}
-   finally{parse.disabled=false;$('clearFoundit').disabled=false;}
-  };
+  host=document.createElement('section');host.id='nativeFoundit';view.append(host);
+  mountCandidatePaste({host,native,bridge,fields,values});
  }
  function section(next){
   if(next!=='search'){unlock();panel.classList.remove('mobile-open');$('detailUnderlay').classList.remove('mobile-open');}
-  const placeholder=$('reservedTitle').parentElement;placeholder.hidden=next==='foundit';const host=$('nativeFoundit');if(host)host.hidden=next!=='foundit';if(next==='foundit')foundit();
+  const placeholder=$('reservedTitle').parentElement;placeholder.hidden=next==='paste';const host=$('nativeFoundit');if(host)host.hidden=next!=='paste';if(next==='paste')foundit();
   if(next==='domains'){$('reservedTitle').textContent='Domain Catalog · V12 replacement pending';const p=$('reservedView').querySelector('p');if(p)p.textContent='The legacy catalog and backend APIs are preserved. A native V12 catalog editor requires separate scope; this control does not leave V12.';}
   const url=new URL(location.href);if(url.pathname!=='/workspace-v12/candidates')return;const before=url.href;if(next==='search')url.searchParams.delete('section');else url.searchParams.set('section',next);if(before!==url.href&&!historyNavigation)history.pushState({},'',url);
  }

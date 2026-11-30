@@ -6,10 +6,17 @@ import re
 from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import text
 
 from . import candidates, profile_store
@@ -134,6 +141,10 @@ class Intake(Strict):
     source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     separate_person_reason: str = Field(default="", max_length=2000)
     confirmed: Literal[True]
+    paste_format: Literal["FOUNDIT", "NAUKRI", "RESUME_HEADER"] | None = None
+    raw_text: Annotated[str, StringConstraints(strip_whitespace=False, max_length=50000)] | None = (
+        None
+    )
 
 
 def ensure(conn):
@@ -316,9 +327,13 @@ def matches(conn, person):
 
 
 def _digest(data, scope):
-    return hashlib.sha256(
-        json.dumps([scope, data.model_dump(mode="json")], sort_keys=True).encode()
-    ).hexdigest()
+    payload = data.model_dump(mode="json")
+    if isinstance(data, Intake):
+        # Existing clients must be able to replay pre-workspace intake receipts.
+        for key in ("paste_format", "raw_text"):
+            if payload[key] is None:
+                payload.pop(key)
+    return hashlib.sha256(json.dumps([scope, payload], sort_keys=True).encode()).hexdigest()
 
 
 def _prior(conn, data, digest):
@@ -387,7 +402,9 @@ def _record(conn, cid, data, role, before, extra, provenance, digest):
                     "actor_name": data.actor_name,
                     "actor_role": role,
                     "idempotency_key": str(data.idempotency_key),
-                    "provenance": provenance,
+                    # The exact paste belongs in the private profile version,
+                    # not in workspace-wide recruitment event snapshots.
+                    "provenance": {k: v for k, v in provenance.items() if k != "raw_text"},
                 }
             ),
         },
@@ -470,6 +487,14 @@ def save(engine, cid, data, role, *, connection=None):
 
 
 def intake(engine, data, role):
+    if data.paste_format:
+        if (
+            not data.raw_text
+            or hashlib.sha256(data.raw_text.encode()).hexdigest() != data.source_digest
+        ):
+            raise AtsError("Pasted text changed. Wait for the latest preview before saving.")
+    elif data.raw_text is not None:
+        raise AtsError("Original pasted text requires an explicit paste format.")
     for prefix in ("current", "expected"):
         if getattr(data.candidate, prefix + "_salary_inr") is not None and not getattr(
             data.candidate, prefix + "_salary_period"
@@ -491,7 +516,7 @@ def intake(engine, data, role):
         prior = _prior(conn, data, digest)
         if prior:
             return _state(conn, prior)
-        if data.candidate.source != "FOUNDIT_PASTE":
+        if not data.paste_format and data.candidate.source != "FOUNDIT_PASTE":
             raise AtsError("Foundit intake must retain Foundit provenance.")
         if not (data.candidate.phone or data.candidate.email):
             raise AtsError(
@@ -539,7 +564,12 @@ def intake(engine, data, role):
             extra,
             {
                 "source_digest": data.source_digest,
-                "method": "FOUNDIT_REVIEWED",
+                "method": "CANDIDATE_PASTE_REVIEWED" if data.paste_format else "FOUNDIT_REVIEWED",
+                **(
+                    {"paste_format": data.paste_format, "raw_text": data.raw_text}
+                    if data.paste_format
+                    else {}
+                ),
                 "separate_person_reason": data.separate_person_reason,
                 "matched_ids": [p["id"] for p in possible],
             },

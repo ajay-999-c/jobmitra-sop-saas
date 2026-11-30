@@ -4,8 +4,9 @@ import hashlib
 import re
 from calendar import month_abbr
 from decimal import Decimal
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from jobmitra.modules.candidates.foundit import parse_foundit_text
 from jobmitra.modules.candidates.schemas import CandidateFields as LegacyFields
@@ -14,7 +15,8 @@ from .candidate_profiles import CompleteCreate, Strict, matches
 
 
 class Paste(Strict):
-    raw: str = Field(min_length=1, max_length=50000)
+    raw: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=50000)]
+    paste_format: Literal["AUTO", "FOUNDIT", "NAUKRI", "RESUME_HEADER"] | None = None
 
 
 class V12FounditFields(LegacyFields):
@@ -24,7 +26,13 @@ class V12FounditFields(LegacyFields):
     )
 
 
-def preview(engine, raw):
+def preview(engine, raw, paste_format=None):
+    original = raw
+    contact_options = {}
+    if paste_format:
+        from .paste_headers import identities, prepare
+
+        raw, paste_format = prepare(raw, paste_format)
     text = re.sub(r"(?im)^\s*Current\s+Company\s*:", "Company:", raw)
     text = re.sub(r"(?im)^\s*Current\s+Designation\s*:", "Designation:", text)
     special = {}
@@ -162,6 +170,12 @@ def preview(engine, raw):
             education["end_year"] = int(year)
         extra["education_history"] = [education]
     # Identity checks use normalized phone/email only; a name match alone is not a duplicate.
+    if paste_format:
+        identity, contact_options = identities(original)
+        for key in ("full_name", "phone", "email"):
+            fields.pop(key, None)
+        fields.update(identity)
+        fields["source"] = "FOUNDIT_PASTE" if paste_format == "FOUNDIT" else "OTHER"
     person = CompleteCreate(**{**fields, "full_name": fields.get("full_name") or "Review required"})
     with engine.connect() as conn:
         possible = matches(conn, person)
@@ -185,7 +199,9 @@ def preview(engine, raw):
         "candidate": fields,
         "extra": extra,
         "possible_matches": possible,
-        "source_digest": hashlib.sha256(raw.encode()).hexdigest(),
+        "source_digest": hashlib.sha256(original.encode()).hexdigest(),
+        "paste_format": paste_format,
+        "contact_options": contact_options,
         "evidence": evidence,
         "warnings": parsed.missing,
         "employment_suggestions": [e.model_dump() for e in parsed.employment_history],

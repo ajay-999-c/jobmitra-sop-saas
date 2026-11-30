@@ -47,7 +47,7 @@ def history(candidate_id: int, request: Request, engine: Store):
 @router.post("/foundit/preview", dependencies=[Depends(same_origin)])
 def preview(data: foundit_intake.Paste, request: Request, engine: Store):
     access(request)
-    return foundit_intake.preview(engine, data.raw)
+    return foundit_intake.preview(engine, data.raw, data.paste_format)
 
 
 @router.post("/foundit/candidates", status_code=201, dependencies=[Depends(same_origin)])
