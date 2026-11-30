@@ -158,7 +158,8 @@ print('UNCHANGED_NON_GMAIL_CONFIG')
         $stream.Write($out,0,$out.Length); $stream.Flush($true)
         $stream.Dispose(); $stream = $null
         Require ([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:envPath)) -eq [Convert]::ToBase64String($bytes)) 'ENV changed concurrently; no replacement performed'
-        [IO.File]::Replace($temp,$script:envPath,$null)
+        # PowerShell converts ordinary $null to "" for a .NET string argument.
+        [IO.File]::Replace($temp,$script:envPath,[System.Management.Automation.Language.NullString]::Value)
     } finally {
         if ($null -ne $stream) { $stream.Dispose() }
         if ($created -and [IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
