@@ -191,6 +191,7 @@
 
 .jd-clean-header .hero{margin-bottom:18px!important;flex-direction:row}
 .jd-clean .btn{box-shadow:none}
+.jd-clean .profile-name{display:block;border:0;background:transparent;padding:0;color:#26394e;font:inherit;font-weight:750;font-size:13px;text-align:left;cursor:pointer}.jd-clean .profile-name:hover{text-decoration:underline}.jd-clean .profile-name:focus-visible{outline:2px solid #d51e29;outline-offset:3px}
 .jd-clean #cleanSearchForm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.jd-clean #cleanSearchForm .searchfield{flex:1;min-width:180px}.jd-clean #registerPipelineCandidate{margin-left:auto;flex-shrink:0}.jd-clean #cleanSearchForm>.btn{min-height:38px}
 .jd-clean .group{flex:0 0 auto}
 .jd-clean .stage{width:138px;min-width:138px;max-width:138px;height:114px;min-height:114px;max-height:114px;flex:0 0 138px;display:grid;grid-template-rows:32px 25px 14px;gap:0;align-content:space-between}

@@ -20,6 +20,7 @@ export function lazyWorkspace(source,imports){
  const modules=Object.entries(parts).map(([area,body])=>[`src/jobmitra/static/ats_v2/approved-${area}.mjs`,needed(body)+'\nexport function mount('+context+'){\n'+body+'\n}\n']);
  const urls=Object.fromEntries(modules.map(([path,body])=>[path.match(/approved-(.*)\.mjs/)[1],'./'+path.split('/').at(-1)+'?v='+fingerprint(body)]));
  const bootstrap=`import {native} from './approved-api.mjs';
+import {createProfileNavigation} from './profile-navigation.mjs';
 const paths=${JSON.stringify(urls)},loaded=new Map();let epoch=0;
 const hostCompanies=document.getElementById('companiesHost'),hostCandidate=document.getElementById('candidateHost'),hostJD=document.getElementById('jdHost');
 const candidateShadow=hostCandidate.attachShadow({mode:'open'}),jdShadow=hostJD.attachShadow({mode:'open'}),companyShadow=hostCompanies.attachShadow({mode:'open'});
@@ -30,13 +31,15 @@ async function activate(which){const area=which==='email'?'email':which==='compa
  for(const [id,key]of [['unifiedCompaniesTab','companies'],['unifiedCandidateTab','candidate'],['unifiedJDTab','jd'],['unifiedEmailTab','email'],['unifiedEmployeesTab','employees']])document.getElementById(id).setAttribute('aria-selected',String(area===key));
  if(area==='candidate'){window.JobmitraUnifiedCandidate?.refreshJobs?.();window.JobmitraUnifiedCandidate?.ensureDirectoryLoaded?.();}if(area==='companies')window.JobmitraUnifiedCompanies?.refreshFromJD?.();window.scrollTo({top:0,behavior:'instant'});return true;
 }
-window.JobmitraUnified={openCandidate:async id=>{await activate('candidate');window.JobmitraUnifiedCandidate?.showCandidateHistory(id);},openJD:async(id,stage)=>{await activate('jd');await window.JobmitraUnifiedJD?.openJob(String(id),stage);},openCompany:async id=>{await activate('companies');window.JobmitraUnifiedCompanies?.showCompany?.(id);},show:where=>activate(where==='email'?'email':where==='jd'?'jd':where==='companies'?'companies':'candidate')};
+const profileNavigation=createProfileNavigation({activate,hostJD,jdRoot:jdShadow,candidateRoot:candidateShadow});
+window.JobmitraUnified={openCandidate:profileNavigation.openCandidate,backToJD:profileNavigation.backToJD,hasJDOrigin:profileNavigation.hasJDOrigin,clearProfileOrigin:profileNavigation.clear,openJD:async(id,stage)=>{profileNavigation.clear();await activate('jd');await window.JobmitraUnifiedJD?.openJob(String(id),stage);},openCompany:async id=>{profileNavigation.clear();await activate('companies');window.JobmitraUnifiedCompanies?.showCompany?.(id);},show:where=>{profileNavigation.clear();return activate(where==='email'?'email':where==='jd'?'jd':where==='companies'?'companies':'candidate');}};
+candidateShadow.addEventListener('click',event=>{if(event.target.closest('[data-back-to-jd]'))void native.run(profileNavigation.backToJD);else if(event.target.closest('#backCandidateList,.tab[data-tab]'))profileNavigation.clear();});
 window.JobmitraUnified.registerCandidate=async context=>{await ensure('candidate');return native.candidateRegistration.open({...context,root:jdShadow});};
 window.JobmitraUnified.openEmailStudio=async context=>{await ensure('email');return window.JobmitraUnified.openEmailStudio(context);};
 window.JobmitraUnified.openProfileEmail=async id=>{await ensure('email');return window.JobmitraUnified.openProfileEmail(id);};
 candidateShadow.addEventListener('click',event=>{const b=event.target.closest('button');if(!b||loaded.has('email'))return;if(b.dataset.emailProfile){event.stopImmediatePropagation();void window.JobmitraUnified.openProfileEmail(b.dataset.emailProfile);}else if(b.dataset.emailJob){event.stopImmediatePropagation();void window.JobmitraUnified.openEmailStudio({jobId:b.dataset.emailJob,candidates:[{id:b.dataset.emailCandidate}]});}});
-for(const [id,area]of [['unifiedJDTab','jd'],['unifiedCandidateTab','candidate'],['unifiedCompaniesTab','companies'],['unifiedEmailTab','email']])document.getElementById(id).addEventListener('click',()=>native.run(()=>activate(area)));
-let employeeModule;async function employees(){++epoch;if(!employeeModule){const m=await import('./employees.mjs');employeeModule=m.installEmployees(native);}if(document.getElementById('employeesHost')?.hidden)employeeModule.show();}
+for(const [id,area]of [['unifiedJDTab','jd'],['unifiedCandidateTab','candidate'],['unifiedCompaniesTab','companies'],['unifiedEmailTab','email']])document.getElementById(id).addEventListener('click',()=>native.run(()=>{profileNavigation.clear();return activate(area);}));
+let employeeModule;async function employees(){profileNavigation.clear();++epoch;if(!employeeModule){const m=await import('./employees.mjs');employeeModule=m.installEmployees(native);}if(document.getElementById('employeesHost')?.hidden)employeeModule.show();}
 document.getElementById('unifiedEmployeesTab').addEventListener('click',()=>native.run(employees),{once:true});
 ${find('function syncHeaderOffset')}
 syncHeaderOffset();window.addEventListener('resize',syncHeaderOffset);
