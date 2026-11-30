@@ -270,7 +270,7 @@ def connection_status(settings):
 def approved_logo():
     source = (
         PROJECT_ENV_FILE.parent / "Jobmitra_Unified_Workspace_V12_Companies_Integrated (1).html"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     document = json.loads(re.search(r'const EMAIL_STUDIO_DOCUMENT=("(?:\\.|[^"\\])*");', source)[1])
     return re.search(r"const LOGO_DATA_URL = '(data:image/jpeg;base64,[^']+)';", document)[1]
 

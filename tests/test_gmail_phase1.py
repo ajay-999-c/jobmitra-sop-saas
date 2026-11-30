@@ -95,6 +95,50 @@ def draft(candidate, **extra):
     )
 
 
+def test_utf8_approved_logo_send_under_windows_default_encoding(settings, sample, monkeypatch):
+    """Simulate cp1252 decoding on Mac; Gmail acceptance is mocked, never sent."""
+    engine, candidate = sample
+    approved = (
+        gmail.PROJECT_ENV_FILE.parent
+        / "Jobmitra_Unified_Workspace_V12_Companies_Integrated (1).html"
+    )
+    raw = approved.read_bytes()
+    raw.decode("utf-8")
+    with pytest.raises(UnicodeDecodeError):
+        raw.decode("cp1252")
+    original_read = Path.read_text
+
+    def windows_default(path, encoding=None, errors=None):
+        if path == approved:
+            return path.read_bytes().decode(encoding or "cp1252", errors or "strict")
+        return original_read(path, encoding=encoding, errors=errors)
+
+    gmail.approved_logo.cache_clear()
+    monkeypatch.setattr(Path, "read_text", windows_default)
+    data = draft(candidate).model_copy(
+        update={"html": "<p>Hello Pooja Jobmitra — résumé ₹</p>", "plain": "Hello Pooja Jobmitra"}
+    )
+    try:
+        with patch("googleapiclient.discovery.build") as build:
+            send = build.return_value.users.return_value.messages.return_value.send
+            send.return_value.execute.return_value = {"id": "mock-utf8", "threadId": "mock-thread"}
+            result = audit.dispatch(engine, settings, data)
+            assert result["status"] == "Accepted by Gmail"
+            assert result["gmail_message_id"] == "mock-utf8"
+            send.assert_called_once()
+            send.return_value.execute.assert_called_once_with(num_retries=0)
+            message = BytesParser(policy=policy.default).parsebytes(
+                base64.urlsafe_b64decode(send.call_args.kwargs["body"]["raw"])
+            )
+            assert "résumé ₹" in message.get_body(preferencelist=("html",)).get_content()
+            assert audit.dispatch(engine, settings, data)["gmail_message_id"] == "mock-utf8"
+            send.assert_called_once()  # Same reference remains deduplicated.
+        with engine.connect() as conn:
+            assert len(audit.history(conn, candidate)) == 1
+    finally:
+        gmail.approved_logo.cache_clear()
+
+
 def test_permissions_scope_and_refresh(settings):
     assert gmail.credentials(settings).valid
     token = json.loads(settings.gmail_token_file.read_text())
@@ -331,6 +375,8 @@ def test_result_persistence_failure_never_authorizes_automatic_resend(settings, 
         ):
             audit.dispatch(engine, settings, data)
         assert audit.dispatch(engine, settings, data)["status"] == "Sending"
+        duplicate = data.model_copy(update={"reference": uuid4()})
+        assert audit.dispatch(engine, settings, duplicate)["email_reference"] == str(data.reference)
         assert sending.call_count == 1
 
     class Later(datetime):

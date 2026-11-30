@@ -13,9 +13,12 @@ export function emailHistoryHTML(entries,candidateId){
  const rows=entries.filter(e=>String(e.candidate_id)===String(candidateId));if(!rows.length)return '';
  return '<section class="profile-v9-card"><h3>Email history</h3>'+rows.slice().reverse().map(e=>'<p><strong>'+escape(e.status)+' · '+(e.test_mode?'Test email':'Email')+'</strong><br>'+escape(e.subject)+'<br>To: '+escape(e.actual_recipient)+' · '+escape(e.sent_at||e.created_at)+'<br><small>Reference: '+escape(e.email_reference)+(e.gmail_message_id?' · Gmail: '+escape(e.gmail_message_id):'')+'</small></p>').join('')+'</section>';
 }
-async function api(path,body){
+export async function gmailRequest(path,body){
  const response=await fetch('/api/v12/gmail/'+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'X-Jobmitra-UI':'1',...(body?{'Content-Type':'application/json','Idempotency-Key':body.reference}:{})},...(body?{body:JSON.stringify(body)}:{})});
- const data=await response.json();if(!response.ok){const error=Error(typeof data.detail==='string'?data.detail:'Gmail request could not be confirmed.');error.httpStatus=response.status;throw error;}return data;
+ let data;
+ try{data=await response.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();}
+ catch{const error=Error('Gmail returned an unreadable response (HTTP '+response.status+').');error.httpStatus=response.status;error.unconfirmed=true;throw error;}
+ if(!response.ok){const error=Error(typeof data.detail==='string'?data.detail:'Gmail request could not be confirmed.');error.httpStatus=response.status;throw error;}return data;
 }
 export function recipientMatches(context,recipient){
  return !!(recipient?.allowed&&String(recipient.candidate_id)===String(context?.candidateId)&&recipient.candidate_name===context.candidateName&&recipient.intended_recipient===String(context.candidateEmail||'').trim().toLowerCase());
@@ -35,8 +38,8 @@ export async function bindGmailSend(frame,context){
  state.textContent='Checking Gmail connection…';update();
  doc.getElementById('candidateStatus').addEventListener('change',populate);doc.getElementById('recipientEmail').addEventListener('input',update);doc.addEventListener('input',update);doc.addEventListener('change',update);
  try{
-  connection=await api('status');if(!current())return;
-  if(connection.enabled&&context?.candidateId){recipient=await api('context/'+encodeURIComponent(context.candidateId));if(!current())return;}
+  connection=await gmailRequest('status');if(!current())return;
+  if(connection.enabled&&context?.candidateId){recipient=await gmailRequest('context/'+encodeURIComponent(context.candidateId));if(!current())return;}
   state.textContent=connection.status+(connection.enabled?(connection.mode==='live'?' · Live mode'+(recipientMatches(context,recipient)?' — To: '+recipient.actual_recipient:''):' · Test Mode — Emails sent to '+connection.actual_recipient):'');
   if(connection.detail)result.textContent=connection.detail;
   else if(recipient&&!recipient.allowed)result.textContent=recipient.detail;
@@ -54,11 +57,11 @@ export async function bindGmailSend(frame,context){
   const body=doc.getElementById('emailBody');
   pending??={reference,candidate_id:Number(context.candidateId),job_id:context.jobId?Number(context.jobId):null,company_id:context.companyId||null,template_id:doc.getElementById('candidateStatus').value,intended_recipient:intended,actual_recipient:recipient.actual_recipient,recipient_context:recipient.recipient_context,subject,html:body.firstElementChild.outerHTML,plain:body.innerText,...(isResend?{resend_of:last.email_reference,confirm_resend:true}:{})};
   busy=true;update();result.textContent='Sending…';
-  try{show(await api('send',pending));}catch(error){
+  try{show(await gmailRequest('send',pending));}catch(error){
    // Never silently allocate another reference or repeat a possibly accepted POST.
    result.textContent=error.message+' Check email history before any intentional resend.';
-   if(error.httpStatus>=400&&error.httpStatus<500)pending=null;else uncertain=true;
-   try{const data=await api('history/'+context.candidateId),entry=data.items.find(e=>e.email_reference===reference);if(entry)show(entry);}catch{}
+   if(!error.unconfirmed&&error.httpStatus>=400&&error.httpStatus<500)pending=null;else uncertain=true;
+   try{const data=await gmailRequest('history/'+context.candidateId),entry=data.items.find(e=>e.email_reference===reference);if(entry)show(entry);}catch{}
   }finally{busy=false;update();}
  }
  button.addEventListener('click',()=>submit());resend.addEventListener('click',()=>submit(true));update();
