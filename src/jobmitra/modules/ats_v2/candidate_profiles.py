@@ -184,6 +184,15 @@ def _reviewed_extra(candidate, profile_json, registration_json, evidence):
         extra.update(json.loads(profile_json))
     if registration_json:
         original = json.loads(registration_json)
+        months = original.get("experience_months")
+        if (
+            "experience_months" not in extra
+            and type(months) is int
+            and 0 <= months <= 1200
+            and candidate.get("experience_years") is not None
+            and abs(candidate["experience_years"] - months / 12) < 1e-9
+        ):
+            extra["experience_months"] = months
         if "registration_purpose" not in extra:
             extra["registration_purpose"] = original.get("registration_purpose")
         if "notice_period_text" not in extra and original.get("notice_text"):

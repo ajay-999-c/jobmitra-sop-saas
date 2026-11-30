@@ -25,6 +25,7 @@ class Registration(Input):
     allow_duplicate: bool = False
     source_label: str = Field(default="Other", max_length=100)
     notice_text: str = Field(default="", max_length=300)
+    experience_months: int | None = Field(default=None, ge=0, le=1200)
     registration_purpose: str | None = Field(default=None, max_length=2000)
     filename: str | None = Field(default=None, max_length=255)
     file_base64: str | None = Field(default=None, max_length=14_000_000)
@@ -40,10 +41,21 @@ def register(engine, data, root):
                 f"Please select the {prefix} salary period.",
                 code=f"{prefix.upper()}_SALARY_PERIOD_REQUIRED",
             )
+    months = data.experience_months
+    if (
+        months is not None
+        and data.candidate.experience_years is not None
+        and abs(data.candidate.experience_years - months / 12) > 1e-9
+    ):
+        raise AtsError("Experience years and whole months disagree.")
     values = candidates._db_values(data.candidate)
+    if months is not None:
+        values["experience_years"] = months / 12
     values["candidate_code"] = "ATS-" + uuid4().hex[:16].upper()
     path = None
     request_data = data.model_dump(mode="json")
+    if months is None:
+        request_data.pop("experience_months")  # Preserve existing receipt replay digests.
     if data.file_base64:
         try:
             blob = base64.b64decode(data.file_base64, validate=True)
@@ -99,6 +111,7 @@ def register(engine, data, root):
                             "source_label": data.source_label,
                             "notice_text": data.notice_text,
                             "registration_purpose": data.registration_purpose or None,
+                            **({"experience_months": months} if months is not None else {}),
                             "separate_identity_confirmed": data.allow_duplicate,
                         }
                     ),

@@ -7,12 +7,22 @@ from jobmitra.core.workflow import same_origin
 
 from . import candidate_profiles as profiles
 from . import foundit_intake, resumes
+from .candidate_schemas import CandidatePatch
+from .database import begin_read
 from .resume_inputs import CurrentResume
 from .router import AtsRoute
 from .unified_access import access
 from .unified_router import Store
 
 router = APIRouter(route_class=AtsRoute)
+
+
+@router.post("/candidates/identity-matches", dependencies=[Depends(same_origin)])
+def identity_matches(data: CandidatePatch, request: Request, engine: Store):
+    access(request)
+    with engine.connect() as conn:
+        begin_read(conn)
+        return {"matches": profiles.matches(conn, data)}
 
 
 @router.get("/candidates/{candidate_id}/profile")

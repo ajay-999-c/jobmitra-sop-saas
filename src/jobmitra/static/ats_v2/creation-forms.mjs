@@ -1,7 +1,7 @@
 // Shared, form-local feedback for the approved registration and JD editors.
 // State is memory-only; unchanged retries retain their key and committed result.
 const states=new WeakMap(),active=new Set();
-const candidateFields={phone:'mobile',job_title:'role',current_city:'location',experience_years:'months',current_salary_inr:'current_salary',current_salary_period:'current_period',expected_salary_inr:'expected_salary',expected_salary_period:'expected_period',notice_days:'notice',filename:'resume',file_base64:'resume'};
+const candidateFields={phone:'mobile',job_title:'role',current_city:'location',experience_years:'years',experience_months:'years',current_salary_inr:'current_salary',current_salary_period:'current_period',expected_salary_inr:'expected_salary',expected_salary_period:'expected_period',notice_days:'notice',filename:'resume',file_base64:'resume'};
 const jobFields={company_id:'company',target_date:'targetDate',company_contact:'companyContact',work_mode:'workMode',experience_min:'experienceMin',experience_max:'experienceMax',salary_min_inr:'salaryMin',salary_max_inr:'salaryMax',salary_period:'salaryPeriod',salary_basis:'salaryBasis',requirement_notes:'notes',full_jd:'fullJD'};
 export function creationScope(path,method,body){return JSON.stringify([path,method,body]);}
 export function clearFormErrors(form){
