@@ -1,137 +1,157 @@
-# Gmail sending under Windows NSSM LocalSystem
+# Windows Gmail enrollment without full-drive encryption
 
-Gmail stays disabled by default. `mac_loopback` preserves the existing Mac
-development boundary. `windows_office` is a separate explicit deployment requiring
-Windows, V12, an approved Office LAN allowlist and LocalSystem. Forwarded client
-headers and clients/Hosts outside the allowlist remain rejected. Recruiter UUIDs
-and declared names are not authenticated employee identities: send history records
-shared Office LAN authorization and leaves `sent_by` unset.
+Use the existing LocalSystem-only Gmail implementation. No application change,
+BitLocker enablement, PostgreSQL migration or test email is needed for this procedure.
+It reads existing files in memory and creates **new DPAPI-encrypted runtime files**.
+It never deletes, moves or overwrites the original credential/token files.
 
-Gmail configuration, missing/unsafe files and revoked authorization disable only
-Gmail, with sanitized status/errors. Recruitment can still start. The global Office
-LAN and database startup checks remain strict; they are not bypassed for Gmail.
+`Get-BitLockerVolume` error `0x80041003` is a provider access denial, not evidence
+that a volume is encrypted or unencrypted. A missing `manage-bde` command also does
+not establish encryption status. Neither is a blocker for DPAPI file encryption.
+The earlier encrypted-staging requirement applied to creating additional plaintext
+copies. This procedure creates no plaintext staging files or plaintext temporary
+files. Do not create an extra staging directory or copy secrets into it.
 
-The candidate's current canonical registered address and recipient snapshot still
-determine the MIME recipient. Existing review/Send Email confirmation, send-only
-scope, immutable history, request claims, ambiguous-outcome handling, resend
-confirmation and duplicate prevention are unchanged. No attachments or new email
-templates are introduced. A Gmail acceptance ID is not proof of delivery.
+DPAPI protects the new runtime files; it does **not** retroactively encrypt old
+plaintext originals. Those originals remain protected by NTFS permissions and
+must stay private. Secure archival, deletion or in-place conversion of originals
+requires a separate decision; none is performed here.
 
-## Storage and authorization prerequisites
+Manual Uvicorn under an Administrator is not LocalSystem. The message
+`Windows Gmail requires the NSSM LocalSystem identity` is expected from that
+identity and must not be bypassed. Run checks under the service identity below.
 
-- Verify NSSM `JobmitraV12` still runs as LocalSystem. Other identities and
-  impersonating threads are refused by the vault.
-- Keep the credential/token paths outside the checkout and all public/document
-  directories. They must share a private directory on a local NTFS volume.
-- The vault reuses the existing pinned-handle Windows storage checks for NTFS,
-  protected DACLs, trusted SYSTEM/Administrators ownership, private allow entries,
-  regular single-linked files and absence of reparse points/junctions. It does not
-  repair ACLs. No Everyone grant or permissive fallback exists.
-- Both `.json` files contain **encrypted DPAPI envelopes**, not plaintext Google
-  JSON. Encryption uses CurrentUser under LocalSystem, with UI forbidden and
-  application entropy; machine-wide DPAPI is never selected. Decryption must
-  succeed under that same machine/identity. The enrollment helper verifies an
-  encryption/decryption round trip before publishing each file.
-- Refresh uses an exclusive native `LockFileEx` lock plus the existing thread
-  lock. Only encrypted bytes are written to a new private temporary file, flushed,
-  then replaced by a same-directory handle-based rename. Failed pre-rename writes
-  remove only the newly created temporary file, preserving the original token.
-  Existing credentials are never overwritten by enrollment.
-- This protects active secret files at rest; it does **not** establish that the
-  entire D: volume or old plaintext copies/backups are encrypted. Before placing
-  provisioning copies on disk, the administrator must verify an encrypted staging
-  volume (for example BitLocker) and its recovery policy. Do not stage plaintext
-  copies on an unencrypted drive. Keep all original private authorization material
-  secure; no script automatically deletes or overwrites it.
-- Authorize the intended `jobmitra@gmail.com` account using the existing installed
-  OAuth client and **only** `https://www.googleapis.com/auth/gmail.send`, with a
-  refresh token. Client ID/secret, token URI and scope must match. The administrator
-  must verify the authorized account; send-only scope cannot inspect a Gmail
-  profile to prove the configured From account. Google may require renewed consent
-  or production consent-screen settings. External Testing refresh tokens can
-  expire after seven days. Do not add read/mailbox scopes to work around this.
-- Allow existing outbound HTTPS access to Google's OAuth/Gmail endpoints; no
-  inbound internet exposure or firewall changes are part of this feature.
+## 1. Stop the service and verify its actual interpreter
 
-DPAPI behavior follows [CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
-and [CryptUnprotectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata).
-See Google's [refresh token expiration rules](https://developers.google.com/identity/protocols/oauth2#expiration).
-
-## Deployment — after a separately approved push
-
-This feature is initially a **local commit only**. Do not expect Windows to pull
-it until the user separately approves its GitHub push. Run these commands only
-after that push, in Administrator PowerShell. Stop if the branch is wrong or local
-tracked changes exist; do not reset, clean or overwrite private `.env` files.
+Run all blocks in one Administrator PowerShell session. This runbook assumes the
+previously confirmed checkout-root `.env`. If NSSM selects another ENV file or has
+service-specific `JOBMITRA_` overrides, match the helper environment before
+proceeding; do not silently test another configuration or publish secret values.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $repo = 'C:\Users\PC\Documents\jobmitra-saas\jobmitra-sop-saas'
 Set-Location $repo
-git status -sb
-if ((git branch --show-current).Trim() -ne 'feature/unified-workspace-v12') { throw 'Wrong branch' }
-git diff --quiet
-if ($LASTEXITCODE -ne 0) { throw 'Tracked changes exist' }
-git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { throw 'Staged changes exist' }
+$port = 8002 # Match the port in the browser URL.
+Get-CimInstance Win32_Service -Filter "Name='JobmitraV12'" |
+    Select-Object Name,State,StartName,ProcessId
+Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object {
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$_"
+        $sid = (Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid).Sid
+        [pscustomobject]@{Port=$port;PID=$proc.ProcessId;ParentPID=$proc.ParentProcessId;
+            Executable=$proc.ExecutablePath;SID=$sid}
+    }
 Stop-Service JobmitraV12
 (Get-Service JobmitraV12).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-git pull --ff-only origin feature/unified-workspace-v12
-if ($LASTEXITCODE -ne 0) { throw 'Pull failed; keep service stopped' }
-uv sync --locked
-if ($LASTEXITCODE -ne 0) { throw 'Sync failed; keep service stopped' }
-git rev-parse HEAD
-Get-CimInstance Win32_Service -Filter "Name='JobmitraV12'" |
-    Select-Object Name,State,StartName
-$p = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\JobmitraV12\Parameters'
-$p | Select-Object Application,AppDirectory
-```
-
-Use the private ENV file actually loaded by NSSM (previously the checkout `.env`).
-Preserve all PostgreSQL/storage/security settings and the verified office subnet.
-Add/update these values, initially leaving Gmail disabled:
-
-```dotenv
-JOBMITRA_GMAIL_ENABLED=false
-JOBMITRA_GMAIL_DEPLOYMENT=windows_office
-JOBMITRA_GMAIL_MODE=live
-JOBMITRA_GMAIL_SENDER=jobmitra@gmail.com
-JOBMITRA_GMAIL_CREDENTIALS_FILE=D:/JobmitraData/secrets/gmail/gmail_credentials.json
-JOBMITRA_GMAIL_TOKEN_FILE=D:/JobmitraData/secrets/gmail/gmail_token.json
-JOBMITRA_GMAIL_TEST_RECIPIENT=pooja.jobmitra@gmail.com
-JOBMITRA_GMAIL_TEST_JOB_IDS=
-```
-
-Office mode also requires existing `JOBMITRA_OFFICE_LAN_ENABLED=true`,
-`JOBMITRA_UNIFIED_V12_LOCAL_DIRECT_EDITING=false`, approved CIDRs/Hosts, and the
-existing ATS/V12/PostgreSQL flags. NSSM/machine environment overrides `.env`;
-privately review overrides if editing the file has no effect. Never dump tokens
-or the complete service environment to a report.
-
-## Private folders and enrollment
-
-First verify D: exists, is NTFS, and is an approved encrypted staging volume before
-copying any plaintext authorization files. These commands do not enable BitLocker
-or change recovery keys. If verification is unavailable or fails, stop enrollment
-and have the administrator provide verified encrypted staging.
-
-```powershell
-if ((Get-Volume -DriveLetter D).FileSystem -ne 'NTFS') { throw 'D: must be NTFS' }
-$disk = Get-BitLockerVolume -MountPoint 'D:'
-if ($disk.ProtectionStatus -ne 'On' -or $disk.VolumeStatus -ne 'FullyEncrypted') {
-    throw 'Verify encrypted staging before copying plaintext OAuth files'
-}
 $svc = Get-CimInstance Win32_Service -Filter "Name='JobmitraV12'"
 if ($svc.StartName -notin @('LocalSystem','NT AUTHORITY\SYSTEM')) { throw 'LocalSystem required' }
+$p = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\JobmitraV12\Parameters'
+$p | Select-Object Application,AppDirectory
+$python = $p.Application
+if ([IO.Path]::GetFullPath($python) -ne [IO.Path]::GetFullPath((Join-Path $repo '.venv\Scripts\python.exe'))) {
+    throw 'NSSM uses another interpreter; stop and match its environment'
+}
+```
 
+The listener SID must be `S-1-5-18` for live Gmail. NSSM's reported PID may be its
+wrapper, not the Python listener. If the UI is served by a confirmed manually
+started Python process, stop that instance with Ctrl+C in its original console
+before starting NSSM. Do not terminate unrelated Python processes or weaken the
+identity check. If the listener already reports SYSTEM but the UI still reports
+another identity, retain the browser URL and process rows for investigation.
+
+Keep `JOBMITRA_GMAIL_ENABLED=false` in the actual private ENV file while enrolling.
+Retain the existing PostgreSQL and Office LAN settings. Do not print the ENV file.
+
+## 2. Verify dependencies in that interpreter
+
+The locked project dependencies include `google-api-python-client`, `google-auth`,
+`google-auth-httplib2`, and transitive `httplib2`. Package names differ from their
+Python import names. Do not install the unrelated package named `google`.
+
+The reported manual install command includes the required Google runtime packages,
+but does not prove which Python environment received them. `google-auth-oauthlib`
+is not imported by Jobmitra's runtime and is not required to use an existing refresh
+token. `uv sync --locked` restores the reviewed runtime dependencies and may remove
+that undeclared optional authorization-tool package. Check the actual NSSM Python
+instead of repeatedly installing packages into the interactive shell environment.
+
+Repository verification: `uv lock --check` passed and all four imports passed on
+Mac at their locked versions. This does not verify the Windows environment. The
+LocalSystem identity message is separate from a missing-package error.
+
+```powershell
+& $python -c "import sys,googleapiclient.discovery,google.auth,google_auth_httplib2,httplib2; from importlib.metadata import version; print(sys.executable); print({n:version(n) for n in ['google-api-python-client','google-auth','google-auth-httplib2','httplib2']})"
+if ($LASTEXITCODE -ne 0) {
+    uv sync --locked --python "$python"
+    if ($LASTEXITCODE -ne 0) { throw 'Dependency sync failed; keep service stopped' }
+    & $python -c "import googleapiclient.discovery,google.auth,google_auth_httplib2,httplib2; print('Gmail imports PASS')"
+    if ($LASTEXITCODE -ne 0) { throw 'Imports still fail; retain sanitized error lines' }
+}
+uv pip check --python "$python"
+if ($LASTEXITCODE -ne 0) { throw 'Installed dependencies conflict' }
+```
+
+This imports libraries only: no OAuth refresh, Gmail send or PostgreSQL connection.
+The LocalSystem import check in step 5 also tests service-identity access.
+
+## 3. Classify the existing files without displaying their contents
+
+A DPAPI envelope label is a structural indication, not proof of successful
+LocalSystem decryption. The native read-only helper supplies that proof later.
+This block prints only the filename and classification, never field values, tokens,
+client secrets, payloads or raw exception messages.
+
+```powershell
+$root = 'D:\JobmitraData\secrets\gmail'
+$originalClient = Join-Path $root 'gmail_credentials.json'
+$originalToken = Join-Path $root 'gmail_token.json'
+foreach ($file in @($originalClient,$originalToken)) {
+    $kind = 'Unknown JSON; stop and inspect privately'
+    try {
+        $doc = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($doc.format -eq 'jobmitra-gmail-dpapi-current-user-v1' -and $doc.payload -is [string]) {
+            [void][Convert]::FromBase64String($doc.payload)
+            $kind = 'DPAPI envelope; LocalSystem decryption not yet verified'
+        } elseif ($null -ne $doc.installed -and $doc.installed.client_id) {
+            $kind = 'Plaintext installed-app OAuth client'
+        } elseif ($doc.refresh_token -and $doc.token_uri) {
+            $kind = 'Plaintext OAuth token'
+        }
+    } catch {
+        $kind = 'Unreadable or invalid JSON; no contents displayed'
+    }
+    [pscustomobject]@{File=[IO.Path]::GetFileName($file);Classification=$kind}
+    $doc = $null
+}
+```
+
+- If both are DPAPI envelopes, keep the existing configured paths and run the
+  read-only LocalSystem check in step 5. Do not enroll again. Failed decryption
+  needs investigation of identity/machine/envelope integrity; never switch to
+  machine-wide DPAPI or permit Administrator runtime access as a workaround.
+- If both are the expected plaintext client/token, use new filenames in step 4.
+- If the pair is mixed, unknown or unreadable, stop before provisioning. File
+  existence alone does not prove valid OAuth authorization or encryption.
+
+## 4. Protect NTFS permissions and select new encrypted output files
+
+Verify D: is NTFS. Keep the existing folder and original files; change only their
+access permissions if needed. These protected ACLs allow SYSTEM and Administrators,
+not Everyone. The native helper independently checks ownership, ACLs, links and
+junctions. No resume/proposal directories are touched.
+
+```powershell
+if ((Get-Volume -DriveLetter D).FileSystem -ne 'NTFS') { throw 'Local NTFS required' }
 function Set-GmailPrivateAcl([string]$path) {
     $item = Get-Item -LiteralPath $path -Force
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point refused' }
     $parent = if ($item.PSIsContainer) { $item } else { $item.Directory }
     while ($null -ne $parent) {
         if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse ancestor refused' }
         $parent = $parent.Parent
     }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point refused' }
     $acl = if ($item.PSIsContainer) {
         [System.Security.AccessControl.DirectorySecurity]::new()
     } else { [System.Security.AccessControl.FileSecurity]::new() }
@@ -140,46 +160,51 @@ function Set-GmailPrivateAcl([string]$path) {
         [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
     } else { [Security.AccessControl.InheritanceFlags]::None }
     foreach ($sid in @('S-1-5-18','S-1-5-32-544')) {
-        $identity = [System.Security.Principal.SecurityIdentifier]::new($sid)
         $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-            $identity, [Security.AccessControl.FileSystemRights]::FullControl,
-            $inherit, [Security.AccessControl.PropagationFlags]::None,
+            [System.Security.Principal.SecurityIdentifier]::new($sid),
+            [Security.AccessControl.FileSystemRights]::FullControl, $inherit,
+            [Security.AccessControl.PropagationFlags]::None,
             [Security.AccessControl.AccessControlType]::Allow)
         $acl.AddAccessRule($rule)
     }
     Set-Acl -LiteralPath $path -AclObject $acl
     & icacls.exe $path /setowner '*S-1-5-18'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not set SYSTEM ownership' }
+    if ($LASTEXITCODE -ne 0) { throw 'SYSTEM ownership failed' }
 }
-foreach ($path in @('D:\JobmitraData\secrets\gmail','D:\JobmitraData\secrets\gmail-enrollment')) {
-    if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
-    Set-GmailPrivateAcl $path
-}
+Set-GmailPrivateAcl $root
+Set-GmailPrivateAcl $originalClient
+Set-GmailPrivateAcl $originalToken
 ```
 
-Using the administrator's approved secure transfer, place the matching original
-Google JSON copies at `gmail-enrollment\client.json` and `gmail-enrollment\token.json`.
-Keep original backups secure. Do not place them at the final configured paths: the
-helper refuses plaintext runtime files and refuses to overwrite existing targets.
-Protect both staging files explicitly (inherited ACLs alone are rejected):
+For a plaintext source pair, update only Gmail settings in the private service
+`.env`. The `.dpapi.json` outputs must not already exist; do not replace them.
+For an already-encrypted pair, retain its existing path settings instead.
 
-```powershell
-Set-GmailPrivateAcl 'D:\JobmitraData\secrets\gmail-enrollment\client.json'
-Set-GmailPrivateAcl 'D:\JobmitraData\secrets\gmail-enrollment\token.json'
+```dotenv
+JOBMITRA_GMAIL_ENABLED=false
+JOBMITRA_GMAIL_DEPLOYMENT=windows_office
+JOBMITRA_GMAIL_MODE=live
+JOBMITRA_GMAIL_SENDER=jobmitra@gmail.com
+JOBMITRA_GMAIL_CREDENTIALS_FILE=D:/JobmitraData/secrets/gmail/gmail_credentials.dpapi.json
+JOBMITRA_GMAIL_TOKEN_FILE=D:/JobmitraData/secrets/gmail/gmail_token.dpapi.json
+JOBMITRA_GMAIL_TEST_RECIPIENT=
+JOBMITRA_GMAIL_TEST_JOB_IDS=
 ```
 
-Run enrollment using a unique built-in scheduled task under the **actual LocalSystem
-identity**, rather than an interactive Administrator. This does not modify NSSM.
-The helper never connects to PostgreSQL or sends email. Default execution is a
-read-only decrypt/ACL/scope check; `--provision` explicitly creates encrypted files.
+Keep existing `JOBMITRA_OFFICE_LAN_ENABLED=true`,
+`JOBMITRA_UNIFIED_V12_LOCAL_DIRECT_EDITING=false`, verified CIDRs/Hosts and V12
+backend flags. Never overwrite the ENV file with an example or change PostgreSQL.
+
+## 5. Run the existing helper under LocalSystem
+
+This built-in scheduled task uses the NSSM Python and LocalSystem identity. It
+creates no persistent service, performs no database operation and sends no email.
+A nonzero result stops the procedure. No credential contents enter task arguments.
 
 ```powershell
-function Invoke-GmailSystemCheck([string]$extraArgs) {
-    $task = 'Jobmitra-Gmail-Setup-' + [guid]::NewGuid().ToString('N')
-    $python = Join-Path $repo '.venv\Scripts\python.exe'
-    $script = Join-Path $repo 'scripts\protect_windows_gmail.py'
-    $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $repo `
-        -Argument ('-B "' + $script + '" ' + $extraArgs)
+function Invoke-LocalSystemPython([string]$arguments) {
+    $task = 'Jobmitra-Gmail-Check-' + [guid]::NewGuid().ToString('N')
+    $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $repo -Argument ('-B ' + $arguments)
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $task -Action $action -Principal $principal | Out-Null
     Start-ScheduledTask -TaskName $task
@@ -188,27 +213,52 @@ function Invoke-GmailSystemCheck([string]$extraArgs) {
         Start-Sleep -Seconds 1
         $state = (Get-ScheduledTask -TaskName $task).State
         $info = Get-ScheduledTaskInfo -TaskName $task
-        if ((Get-Date) -gt $deadline) { throw "Task still pending: $task; inspect before retrying" }
+        if ((Get-Date) -gt $deadline) { throw "Task pending: $task; inspect before retrying" }
     } until ($state -ne 'Running' -and $info.LastRunTime.Year -gt 2000 -and $info.LastTaskResult -ne 267011)
-    if ($info.LastTaskResult -ne 0) { throw "LocalSystem Gmail check failed: $task; sending stays disabled" }
+    if ($info.LastTaskResult -ne 0) { throw "LocalSystem check failed: $task; keep Gmail disabled" }
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    'LocalSystem check PASS'
 }
-Invoke-GmailSystemCheck '--provision --credentials-source "D:\JobmitraData\secrets\gmail-enrollment\client.json" --token-source "D:\JobmitraData\secrets\gmail-enrollment\token.json"'
-Invoke-GmailSystemCheck ''
-# Optional explicit OAuth validity/refresh check: may contact Google and persist
-# an encrypted refreshed token, but never sends email or changes PostgreSQL.
-Invoke-GmailSystemCheck '--refresh-check'
+Invoke-LocalSystemPython '-c "import googleapiclient.discovery,google.auth,google_auth_httplib2,httplib2"'
 ```
 
-The helper intentionally leaves source files intact. Resolve their secure retention
-with the administrator; do not leave plaintext copies in ordinary folders, Git or
-unprotected backups. If partial enrollment fails, inspect the encrypted outputs and
-retained sources; do not blindly overwrite or delete credentials to retry.
+Only for the plaintext pair, create new encrypted siblings. This explicitly reads
+originals in memory and calls DPAPI; no new plaintext disk copy is created:
 
-## Activation and checks
+```powershell
+if ((Test-Path (Join-Path $root 'gmail_credentials.dpapi.json')) -or
+    (Test-Path (Join-Path $root 'gmail_token.dpapi.json'))) {
+    throw 'Encrypted output already exists; inspect, never overwrite'
+}
+Invoke-LocalSystemPython '"scripts\protect_windows_gmail.py" --provision --credentials-source "D:\JobmitraData\secrets\gmail\gmail_credentials.json" --token-source "D:\JobmitraData\secrets\gmail\gmail_token.json"'
+```
 
-Only after native LocalSystem checks pass, change **only**
-`JOBMITRA_GMAIL_ENABLED=true` in the private service ENV file, then:
+For either branch, check the configured encrypted pair without refreshing or
+writing it:
+
+```powershell
+Invoke-LocalSystemPython '"scripts\protect_windows_gmail.py"'
+```
+
+Success verifies actual LocalSystem decryption, private NTFS files and the matching
+installed-app/send-only OAuth pair. A `.json` name or envelope marker alone does
+not provide this verification. Original plaintext inputs remain byte-identical.
+
+Optional, explicit credential validity/refresh check (never sends email):
+
+```powershell
+Invoke-LocalSystemPython '"scripts\protect_windows_gmail.py" --refresh-check'
+```
+
+`--refresh-check` may contact Google and update the configured encrypted **runtime**
+token if expired; it does not force a refresh of a valid token. Skip it when zero
+writes to an already-encrypted runtime token are required. It never modifies the
+plaintext source files. Ordinary automatic refresh remains supported by the app.
+
+## 6. Activate the NSSM application, not Administrator Uvicorn
+
+After checks pass, set `JOBMITRA_GMAIL_ENABLED=true` in the private service ENV,
+then start the existing service:
 
 ```powershell
 Start-Service JobmitraV12
@@ -217,20 +267,23 @@ Invoke-RestMethod 'http://192.168.1.51:8002/health/ready'
 Invoke-RestMethod 'http://192.168.1.51:8002/api/v12/gmail/status'
 ```
 
-Expect `Gmail Connected`, `enabled: true`, `mode: live`, `deployment: windows_office`.
-The status check may refresh an expired token but never sends an email. Review a
-selected candidate's recipient and change candidates to confirm the displayed
-registered address changes. Do not click Send Email during deployment validation.
-If Gmail fails, its sanitized status explains configuration/reconnect requirements;
-recruitment remains available. Keep sending disabled until the cause is resolved.
+Expect `Gmail Connected`, `enabled=true`, `mode=live`, `deployment=windows_office`.
+Status may refresh an expired runtime token; it never sends email. Live mode uses
+the selected candidate's current registered address; test-recipient redirection is
+not enabled. Do not click Send Email during verification.
 
-No PostgreSQL migration, NSSM identity change, broader scopes or new individual
-login is required. Native Windows DPAPI, NTFS, lock/rename, restart persistence and
-LocalSystem refresh still require verification on the target Windows machine.
-Mac simulations are not native Windows results, and no live email test is included.
+Office LAN remains shared network authorization, not an authenticated employee
+identity. Recruiter assignment never authorizes sending by itself; history leaves
+`sent_by` unset. Clients/Hosts outside the verified allowlist, forwarded headers and
+cross-origin mutations remain rejected. The administrator must confirm that the
+OAuth account is `jobmitra@gmail.com`; send-only scope cannot read the Gmail profile.
+Trust also extends to administrators and anyone able to modify service code/config.
 
-Focused verification on Mac: 94 Python tests passed (Windows simulations and Mac
-Gmail regressions), with 17 local-PostgreSQL parameterizations excluded; six Gmail
-JavaScript checks passed. Ruff, syntax, formatting and generated-source checks
-passed. Tests used isolated synthetic stores and mocked Gmail responses; they did
-not access office records, send real email or verify native Windows APIs.
+Native Windows DPAPI/ACL/refresh/service checks require results from the actual
+machine; Mac simulations are not native verification. Existing mocked Gmail tests
+cover side-by-side enrollment/non-overwrite, encrypted persistence, recipient
+mapping, Mac compatibility and Office LAN boundaries. No test email or office
+record change is necessary for these checks.
+
+References: [DPAPI account/machine scope](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata),
+[WMI access-denied errors](https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/scenario-guide-troubleshoot-wmi-connectivity-access-issues).
