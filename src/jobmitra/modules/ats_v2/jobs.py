@@ -245,6 +245,16 @@ def workflow(conn, job_id):
             {"id": job_id},
         ).mappings()
     ]
+    metadata = conn.execute(
+        text(
+            "SELECT payload_json FROM recruitment_events WHERE job_id=:j "
+            "AND event_type='ROUND_INTERNAL_DETAILS_UPDATED' ORDER BY id DESC LIMIT 1"
+        ),
+        {"j": job_id},
+    ).scalar_one_or_none()
+    descriptions = json.loads(metadata).get("round_descriptions", {}) if metadata else {}
+    for row in rounds:
+        row["short_description"] = descriptions.get(row["id"], "")
     impact = [
         dict(r)
         for r in conn.execute(
@@ -304,12 +314,18 @@ def save_workflow(engine, job_id, data):
             ),
             {"mode": data.workflow_mode, "id": job_id},
         )
+        descriptions = {}
         for order, values in enumerate(data.rounds, 1):
             record = values.model_dump(mode="json")
             record.update(
                 id=str(values.id) if values.id else str(uuid4()), display_order=order, job_id=job_id
             )
             prior = saved.get(record["id"])
+            descriptions[record["id"]] = (
+                values.short_description or ""
+                if "short_description" in values.model_fields_set
+                else (prior or {}).get("short_description", "")
+            )
             record["retired_at"] = (
                 None if record["is_active"] else (prior or {}).get("retired_at") or utc_now()
             )
@@ -331,6 +347,21 @@ def save_workflow(engine, job_id, data):
                     ),
                     record,
                 )
+        if {k: v for k, v in descriptions.items() if v} != {
+            r["id"]: r["short_description"] for r in current["rounds"] if r["short_description"]
+        }:
+            conn.execute(
+                text(
+                    "INSERT INTO recruitment_events(job_id,event_type,workflow_version,"
+                    "payload_json) "
+                    "VALUES(:j,'ROUND_INTERNAL_DETAILS_UPDATED',:v,:p)"
+                ),
+                {
+                    "j": job_id,
+                    "v": current["workflow_version"] + 1,
+                    "p": json.dumps({"round_descriptions": descriptions}),
+                },
+            )
         receipts.record(conn, "workflow", request_data, job_id, job_id=job_id)
         return workflow(conn, job_id)
 

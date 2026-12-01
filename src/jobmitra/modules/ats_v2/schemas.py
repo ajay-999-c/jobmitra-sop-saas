@@ -111,6 +111,7 @@ class RoundInput(Input):
     round_name: str = Field(min_length=3, max_length=80)
     mode: Literal["FLEXIBLE", "FACE_TO_FACE", "VIDEO", "PHONE"] = "FLEXIBLE"
     is_active: bool = True
+    short_description: str | None = Field(default=None, max_length=600)
 
 
 class WorkflowInput(Input):

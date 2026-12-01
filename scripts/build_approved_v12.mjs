@@ -187,6 +187,8 @@ source=source.replace("const detailKeys=[","const detailKeys=['companyId','recru
 source=source.replace("selectedId=state.activeId||state.jobs[0]?.id||null,view='pipeline'", "selectedId=null,view='dashboard'");
 source=source.replace("draft=clone(state.jobs.find(x=>x.id===selectedId)||state.jobs[0]||native.emptyJD())", "draft=native.emptyJD()");
 source=source.replace('const detailsDirty=()=>isNew||', 'const detailsDirty=()=>isNew||!!selectedId&&');
+source=source.replace('r.id,r.name,r.mode,r.active','r.id,r.name,r.mode,r.active,r.description||\'\'');
+source=source.replace("if(t.dataset.roundName){","if(t.dataset.roundDescription){const r=draft.rounds.find(x=>x.id===t.dataset.roundDescription);if(r){r.description=t.value;renderImpact();}return;}if(t.dataset.roundName){");
 source=source.replace('const workflowDirty=()=>', 'const workflowDirty=()=>!!selectedId&&');
 source=source.replace("draft[name]||''", "draft[name]??''");
 source=source.replace("if(n.length<3)return'Stage names must contain at least 3 characters.'", "if(n.length<3||n.length>80)return'Stage names must contain 3–80 characters.'");
