@@ -46,6 +46,11 @@ export function contextualEmailDocument(html){
  // Keep preparation after the details table and before closing text/signature.
  replace("      ${stageBodyHtml}\n      ${content.readinessHtml||''}","      ${content.readinessHtml||''}\n      ${stageBodyHtml}");
  replace("title:roleRaw,\n            sub:'',", "title:'Candidate Profiles for Your Review',\n            sub:'Please advise which profiles should proceed to the next recruitment stage.',");
+ // Complete the short non-interview follow-ups without changing approved
+ // subjects, decisions, field mappings, branding or the shared renderer.
+ replace("title:'Your screening with Jobmitra',sub:'A step towards exploring your next opportunity.'", "title:'Your Jobmitra Screening Invitation',sub:'Please review the screening details and share your availability.'");
+ replace("body:'Our team is reviewing the information discussed. No decision regarding progression has been communicated at this stage.'", "body:'Our team is reviewing the information discussed. No decision regarding progression has been communicated at this stage. If your availability or contact details have changed, please let us know so we can keep your profile up to date.'");
+ replace("body:'We are glad to have supported you through the recruitment process. We hope your new role brings meaningful opportunities, learning and growth.'", "body:'We are glad to have supported you through the recruitment process. We hope your new role brings meaningful opportunities, learning and growth. Please follow the hiring company’s onboarding instructions and contact its HR team for employment-related queries.'");
  // Same validator is used by Copy and Gmail Send; no separate rendered body.
  replace('    function validate() {','    function originalValidate() {');
  replace('    function originalValidate() {',`    function validate(){

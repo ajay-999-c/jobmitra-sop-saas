@@ -27,7 +27,7 @@ test('structured validation failures and accepted Gmail responses retain their e
 
 // Only the surrounding send controls are simulated; the real adapter handles clicks.
 class Element {
- constructor(){this.listeners=new Map();this.style={};this.children=[];this.value='';this.disabled=false;this.hidden=false;}
+ constructor(){this.listeners=new Map();this.style={};this.children=[];this.value='';this.textContent='';this.disabled=false;this.hidden=false;}
  addEventListener(name,fn){this.listeners.set(name,[...(this.listeners.get(name)||[]),fn]);}
  setAttribute(){}
  append(...children){this.children.push(...children);}
@@ -43,6 +43,27 @@ function composer(){
  const doc={createElement:()=>new Element(),getElementById:id=>fields[id],querySelector:selector=>selector==='.preview-top'?top:null,addEventListener(){},defaultView:{JobmitraEmailStudioCopyAllowed:()=>true,confirm:()=>{confirmations++;return true;},dispatchEvent(){}}};
  return {frame:{isConnected:true,contentDocument:doc,ownerDocument:{querySelector:()=>null}},top,fields,confirmations:()=>confirmations};
 }
+for(const state of ['disabled','misconfigured','non_json'])test('draft recipients remain editable when Gmail is '+state,async t=>{
+ const c=composer();let editors=0;const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  calls.push(url);assert.equal(options.method,'GET');
+  if(url==='/api/v12/email-draft-context/42?job_id=17')return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',job_id:17,company_id:'company',contacts:[],draft_context:'canonical'}));
+  assert.equal(url,'/api/v12/gmail/status');
+  return state==='non_json'?new Response('Internal Server Error',{status:500}):new Response(JSON.stringify({enabled:false,status:state==='disabled'?'Gmail Disabled':'Gmail Unavailable',detail:state==='misconfigured'?'Deployment is not authorized.':undefined}));
+ });
+ await bindGmailSend(c.frame,{candidateId:42,candidateName:'Mock Candidate',jobId:17,companyId:'company'},{createEditor:()=>{editors++;return {error:()=>'',selectTemplate(){},get:()=>[],setLocked(){}};}});
+ const [status,send,,result]=c.top.inserted.children;
+ assert.equal(editors,1);assert.equal(send.disabled,true);await send.click();assert.equal(c.confirmations(),0);
+ assert.equal(calls.length,2);assert.ok(!result.textContent.includes('Unexpected token'));
+ assert.ok(status.textContent.includes(state==='disabled'?'Disabled':'Unavailable'));
+});
+test('stale draft identity never installs recipients or enables sending',async t=>{
+ const c=composer();let editors=0;
+ t.mock.method(globalThis,'fetch',async url=>new Response(JSON.stringify(url.includes('email-draft-context')?{candidate_id:99,candidate_name:'Other Candidate'}:{enabled:true,status:'Gmail Connected',mode:'live'})));
+ await bindGmailSend(c.frame,{candidateId:42,candidateName:'Mock Candidate'},{createEditor:()=>{editors++;}});
+ const [,send,,result]=c.top.inserted.children;
+ assert.equal(editors,0);assert.equal(send.disabled,true);assert.match(result.textContent,/context changed/);
+});
 for(const [status,history] of [[500,'Sending'],[400,null],[500,'Accepted by Gmail']]){
  test(`non-JSON ${status} keeps Send disabled after history ${history||'unavailable'} without a second POST`,async t=>{
   const originalWindow=globalThis.window;
@@ -53,7 +74,7 @@ for(const [status,history] of [[500,'Sending'],[400,null],[500,'Accepted by Gmai
   const recipient={allowed:true,candidate_id:42,candidate_name:'Mock Candidate',intended_recipient:'candidate@example.test',actual_recipient:'candidate@example.test',recipient_context:'mock-context'};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
    if(url.endsWith('/status'))return new Response(JSON.stringify({enabled:true,mode:'live',deployment:'windows_office',status:'Gmail Connected'}));
-   if(url.includes('/draft-context/'))return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',candidate_email:'candidate@example.test',job_id:null,company_id:null,draft_context:'mock-context',contacts:[]}));
+   if(url.includes('/email-draft-context/'))return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',candidate_email:'candidate@example.test',job_id:null,company_id:null,draft_context:'mock-context',contacts:[]}));
    if(url.endsWith('/review')){const proposed=JSON.parse(options.body);return new Response(JSON.stringify({recipients:proposed.recipients,warnings:[],review_digest:'mock-review'}));}
    if(url.endsWith('/send')){posts++;reference=JSON.parse(options.body).reference;assert.equal(options.headers['Idempotency-Key'],reference);return new Response('Internal Server Error',{status});}
    if(url.includes('/history/')){historyReads++;return new Response(JSON.stringify({items:history?[{status:history,email_reference:reference,gmail_message_id:history==='Accepted by Gmail'?'mock-accepted':null}]:[]}));}
@@ -83,7 +104,7 @@ for(const mode of ['accepted','changed_during_review','cancelled']){
   c.frame.contentDocument.defaultView.confirm=text=>{confirmation=text;return mode!=='cancelled';};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
    if(url.endsWith('/status'))return new Response(JSON.stringify({enabled:true,mode:'live',status:'Gmail Connected'}));
-   if(url.includes('/draft-context/'))return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',job_id:null,company_id:null,draft_context:'canonical-snapshot'}));
+   if(url.includes('/email-draft-context/'))return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',job_id:null,company_id:null,draft_context:'canonical-snapshot'}));
    const body=JSON.parse(options.body);
    if(url.endsWith('/review')){reviews++;if(mode==='changed_during_review')c.fields.emailSubject.value='Changed during review';return new Response(JSON.stringify({recipients:body.recipients,warnings:['Confirm manual address authorization'],review_digest:'reviewed-content'}));}
    if(url.endsWith('/send')){posts++;assert.deepEqual(body.recipients,rows);assert.equal(body.review_digest,'reviewed-content');assert.equal(body.acknowledge_recipient_risk,true);assert.equal(body.html,c.fields.emailBody.firstElementChild.outerHTML);assert.equal(body.plain,c.fields.emailBody.innerText);return new Response(JSON.stringify({status:'Accepted by Gmail',email_reference:body.reference,gmail_message_id:'mock-review'}));}

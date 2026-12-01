@@ -376,8 +376,9 @@ def test_concurrent_multi_claims_one_gmail_call(multi):
         send.assert_called_once()
 
 
+@pytest.mark.parametrize("gmail_state", ["enabled", "disabled", "misconfigured"])
 def test_review_api_preserves_origin_loopback_authorization_and_recipient_context(
-    multi, request, monkeypatch
+    multi, request, monkeypatch, gmail_state
 ):
     from pathlib import Path
     from unittest.mock import Mock
@@ -407,6 +408,10 @@ def test_review_api_preserves_origin_loopback_authorization_and_recipient_contex
         )
     else:
         config = config.model_copy(update={"ats_v2_database": Path(engine.url.database)})
+    if gmail_state == "disabled":
+        config = config.model_copy(update={"gmail_enabled": False})
+    elif gmail_state == "misconfigured":
+        config = config.model_copy(update={"gmail_deployment": "unsupported"})
     monkeypatch.setattr("jobmitra.core.local_v12.validate_direct_editing", lambda _: None)
     with (
         patch("jobmitra.main.build_engine", return_value=Mock()),
@@ -415,6 +420,25 @@ def test_review_api_preserves_origin_loopback_authorization_and_recipient_contex
         ) as client,
     ):
         url = f"/api/v12/gmail/draft-context/{ctx['candidate_id']}?job_id={ctx['job_id']}"
+        draft_url = url.replace("gmail/draft-context", "email-draft-context")
+        with patch.object(gmail, "credentials", side_effect=AssertionError("OAuth not needed")):
+            read = client.get(draft_url)
+            assert read.status_code == 200, read.text
+            assert read.json()["draft_context"] == ctx["draft_context"]
+            assert read.json()["company_id"] == ctx["company_id"]
+            assert read.json()["contacts"] == ctx["contacts"]
+        if gmail_state != "enabled":
+            assert client.get(url).status_code == 403
+            headers = {"Origin": "http://127.0.0.1", "X-Jobmitra-UI": "1"}
+            with patch.object(gmail, "send") as transport:
+                for action in ["review", "send"]:
+                    assert client.post(
+                        "/api/v12/gmail/" + action,
+                        json=draft(multi).model_dump(mode="json"),
+                        headers=headers,
+                    ).status_code == 403
+                transport.assert_not_called()
+            return
         assert client.get(url).json()["draft_context"] == ctx["draft_context"]
         assert client.get(url, headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 403
         data = draft(multi)

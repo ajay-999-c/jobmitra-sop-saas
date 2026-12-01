@@ -201,6 +201,21 @@ def email_context(
     )
 
 
+@api.get("/email-draft-context/{candidate_id}")
+def email_draft_context(
+    candidate_id: int,
+    request: Request,
+    engine: Store,
+    job_id: int | None = Query(default=None, ge=1),
+):
+    # Draft preparation uses the existing workspace read boundary, not Gmail
+    # credentials. Review/send retain their separate, stricter authorization.
+    from jobmitra.modules.email_studio.gmail_recipients import snapshot
+
+    with engine.connect() as conn:
+        return snapshot(conn, request.app.state.settings, candidate_id, job_id)
+
+
 from .approved_router import router as approved_router  # noqa: E402
 
 api.include_router(approved_router)

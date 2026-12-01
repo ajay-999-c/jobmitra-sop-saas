@@ -14,8 +14,8 @@ export function emailHistoryHTML(entries,candidateId){
  const rows=entries.filter(e=>String(e.candidate_id)===String(candidateId));if(!rows.length)return '';
  return '<section class="profile-v9-card"><h3>Email history</h3>'+rows.slice().reverse().map(e=>'<p><strong>'+escape(e.status)+' · '+(e.test_mode?'Test email':'Email')+'</strong><br>'+escape(e.subject)+'<br>'+escape(e.recipients?.map(r=>r.type+': '+(r.name?r.name+' <'+r.email+'>':r.email)).join(' · ')||'To: '+e.actual_recipient)+' · '+escape(e.sent_at||e.created_at)+(e.communication?'<br>Stage: '+escape(e.communication.selected_stage)+(e.communication.round_name?' · '+escape(e.communication.round_name):'')+' · '+escape(e.communication.intent):'')+'<br><small>Reference: '+escape(e.email_reference)+(e.gmail_message_id?' · Gmail: '+escape(e.gmail_message_id):'')+'</small></p>').join('')+'</section>';
 }
-export async function gmailRequest(path,body){
- const response=await fetch('/api/v12/gmail/'+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'X-Jobmitra-UI':'1',...(body?{'Content-Type':'application/json','Idempotency-Key':body.reference}:{})},...(body?{body:JSON.stringify(body)}:{})});
+export async function gmailRequest(path,body,base='/api/v12/gmail/'){
+ const response=await fetch(base+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'X-Jobmitra-UI':'1',...(body?{'Content-Type':'application/json','Idempotency-Key':body.reference}:{})},...(body?{body:JSON.stringify(body)}:{})});
  let data;
  try{data=await response.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();}
  catch{const error=Error('Gmail returned an unreadable response (HTTP '+response.status+').');error.httpStatus=response.status;error.unconfirmed=true;throw error;}
@@ -38,16 +38,22 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
  const update=()=>{button.disabled=busy||!!last||uncertain||!connection?.enabled||!eligible();button.hidden=!supported();resend.disabled=busy||!connection?.enabled||!eligible();resend.style.display=!last||last.status==='Sending'||!eligible()?'none':'';};
  state.textContent='Checking Gmail connection…';update();
  doc.getElementById('candidateStatus').addEventListener('change',()=>{editor?.selectTemplate(doc.getElementById('candidateStatus').value);update();});doc.addEventListener('input',update);doc.addEventListener('change',update);doc.addEventListener('jobmitra-context-ready',update);
+ // Recipients are part of draft preparation, including manual Copy Email.
+ // Gmail availability must never hide editing controls or authorize a send.
  try{
-  connection=await gmailRequest('status');if(!current())return;
-  if(connection.enabled&&context?.candidateId){
-   snapshot=await gmailRequest('draft-context/'+encodeURIComponent(context.candidateId)+(context.jobId?'?job_id='+encodeURIComponent(context.jobId):''));if(!current())return;
+  if(context?.candidateId){
+   snapshot=await gmailRequest('email-draft-context/'+encodeURIComponent(context.candidateId)+(context.jobId?'?job_id='+encodeURIComponent(context.jobId):''),null,'/api/v12/');if(!current())return;
    if(String(snapshot.candidate_id)!==String(context.candidateId)||snapshot.candidate_name!==context.candidateName||String(snapshot.job_id||'')!==String(context.jobId||'')||String(snapshot.company_id||'')!==String(context.companyId||''))throw Error('Selected candidate or JD context changed. Reopen the draft.');
    editor=createEditor(doc,snapshot,update);
+  }else{
+   editor=createEditor(doc,{candidate_email:'',candidate_name:'',contacts:[]},update);
   }
+ }catch(error){if(!current())return;result.textContent=error.message;snapshot=null;}
+ try{
+  connection=await gmailRequest('status');if(!current())return;
   state.textContent=connection.status+(connection.enabled?(connection.mode==='live'?' · Live mode':' · Test mode — approved Pooja recipient only'):'');
-  if(connection.detail)result.textContent=connection.detail;
- }catch(error){if(!current())return;state.textContent='Gmail Unavailable';result.textContent=error.message;snapshot=null;}
+  if(connection.detail)result.textContent+=(result.textContent?' · ':'')+connection.detail;
+ }catch(error){if(!current())return;state.textContent='Gmail Unavailable';result.textContent+=(result.textContent?' · ':'')+error.message;}
  if(!context?.candidateId)result.textContent='Open an existing candidate or a specific JD email context to enable sending. Manual copy remains available.';
  const show=entry=>{last=entry;if(entry.reconnect_required){connection.enabled=false;state.textContent='Reconnect Required';}result.textContent=entry.status+' · '+(entry.test_mode?'Test email':'Email')+' · '+entry.email_reference+(entry.gmail_message_id?' · Gmail message '+entry.gmail_message_id:'')+(entry.failure_reason?' · '+entry.failure_reason:'');resend.hidden=entry.status==='Sending';update();window.dispatchEvent(new Event('jobmitra-email-history-update'));if(entry.status==='Accepted by Gmail')doc.defaultView.dispatchEvent(new Event('jobmitra-email-sent'));};
  const draft=isResend=>{

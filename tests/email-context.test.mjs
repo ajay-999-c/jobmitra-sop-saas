@@ -27,3 +27,12 @@ test('F2F separates candidate, hiring company and contact salutation',()=>{const
 test('F2F shortcut requests company audience and retains canonical candidate',async()=>{
  let audience;const context=await pipelineEmailContext({api:async path=>{audience=new URL('http://fixture'+path).searchParams.get('audience');return {candidate_id:1,job_id:2,company_id:'canonical-company',candidate_name:'Synthetic Candidate',candidate_email:'sample@example.test',company_name:'Synthetic Client Company',company_disclosed:true,recipient_name:'Synthetic HR',company_contact_name:'Synthetic HR',company_contact_email:'hr@example.test',job_title:'Synthetic Engineer',stage:'ROUND',round_id:'r',round_name:'Owner Discussion',contacts:[{id:'c',name:'Synthetic HR',email:'hr@example.test'}],selected_contact_id:'c'};}},{jobId:'2',status:'f2f_company',candidates:[{id:'1'}]});assert.equal(audience,'COMPANY');assert.equal(context.status,'f2f_company');assert.equal(context.candidateName,'Synthetic Candidate');assert.equal(context.companyContactName,'Synthetic HR');
 });
+test('short follow-ups use the integrated content improvements while retaining subjects and branding',()=>{
+ const screening=render('jobmitra_screening'),done=render('screening_completed'),joined=render('joined');
+ assert.equal(screening.content.title,'Your Jobmitra Screening Invitation');
+ assert.match(screening.html,/Please review the screening details and share your availability\./);
+ assert.match(done.html,/If your availability or contact details have changed/);
+ assert.match(joined.html,/contact its HR team for employment-related queries/);
+ assert.equal(screening.content.subject,'Jobmitra Screening Invitation | Synthetic Engineer | Jobmitra');
+ for(const draft of [screening,done,joined]){assert.ok(draft.html.includes('approved-logo'));assert.ok(!draft.html.includes('Interview Readiness Guidelines'));}
+});
