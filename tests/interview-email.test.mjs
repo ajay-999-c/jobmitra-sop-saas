@@ -13,7 +13,7 @@ for(const round of ['Interview Round 1','Interview Round 2','L1 Interview','L2 I
 });
 test('direct progression is neutral and pending schedules never claim confirmation',()=>{
  const moved=render({complete:true,attended:false});assert.ok(!moved.title.includes('is Complete'));assert.ok(!moved.intro.includes('attending'));assert.equal(moved.details.at(-1).value,'Recruitment stage updated');
- const pending=render({confirmed:false,state:'PENDING'});assert.ok(!pending.title.includes('is Scheduled'));assert.ok(!pending.intro.includes('has been scheduled'));assert.equal(pending.readinessHtml,'');
+ const pending=render({confirmed:false,state:'PENDING'});assert.ok(!pending.title.includes('is Scheduled'));assert.ok(!pending.intro.includes('has been scheduled'));assert.equal(pending.readinessHtml,'GUIDELINES Online');
  const rescheduled=render({state:'RESCHEDULED'});assert.equal(rescheduled.title,'Your L2 Interview has been Rescheduled');
 });
 for(const [name,position,count]of [['','',0],['Interviewer','',1],['','HR Head',1],['Interviewer','HR Head',2]])test('optional interviewer rows '+JSON.stringify([name,position]),()=>{const content=render({name,position});assert.equal(content.details.filter(r=>r.label.startsWith('Interviewer')).length,count);assert.ok(!content.details.some(r=>!r.value));});

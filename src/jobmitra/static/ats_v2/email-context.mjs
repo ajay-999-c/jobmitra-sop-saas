@@ -43,6 +43,8 @@ export function contextualEmailDocument(html){
  replace('`Hi <strong>${data.company}</strong>,`','`Dear <strong>${escapeHtml(companyRecipient())}</strong>,`');
  replace('      return content;\n    }\n    function detailRow', `      return (${interviewContent.toString()})(data,content,{get,escapeHtml,context:integratedContext,recipients:window.JobmitraDraftRecipients?.()||[],readiness:companyInterviewReadinessHtml,checked:id=>!!$(id)?.checked,formatDate,formatTime});\n    }\n    function detailRow`);
  replace("const customNote = get('personalNote');","const customNote = content.suppressNote?'':get('personalNote');");
+ // Keep preparation after the details table and before closing text/signature.
+ replace("      ${stageBodyHtml}\n      ${content.readinessHtml||''}","      ${content.readinessHtml||''}\n      ${stageBodyHtml}");
  replace("title:roleRaw,\n            sub:'',", "title:'Candidate Profiles for Your Review',\n            sub:'Please advise which profiles should proceed to the next recruitment stage.',");
  // Same validator is used by Copy and Gmail Send; no separate rendered body.
  replace('    function validate() {','    function originalValidate() {');

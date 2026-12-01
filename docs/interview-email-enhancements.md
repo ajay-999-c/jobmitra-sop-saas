@@ -137,3 +137,30 @@ confirmation; the application cannot independently prove attendance.
   `email-context.mjs`, `email-studio.mjs`, `pipeline-email.mjs`, `gmail-send.mjs`.
 - Focused additions: `test_round_configuration.py`, `test_interview_email_status.py`,
   `round-naming.test.mjs`, `interview-email.test.mjs`, plus existing email regressions.
+
+## December 1, 2026 — Interview Readiness Guidelines restoration
+
+The approved online checklist text was still present, but the dynamic formatter
+cleared it and restored it only when schedule confirmation was checked. Online
+scheduling drafts therefore omitted it. The shared renderer also placed the
+checklist after the closing paragraphs.
+
+Online scheduling and rescheduling now retain the exact approved heading,
+preparation sentence and all four requested instructions, including custom,
+technical and final rounds. Pending online drafts also show the guidance; existing
+validation still prevents sending an unconfirmed invitation. The checklist is
+placed after interview details and before closing paragraphs/signature.
+Completion, rejection, selection and offer emails remain excluded. Existing
+in-person and telephone guidance retains its own mode-specific wording.
+
+No subject, dynamic field mapping, recruitment workflow, signature, logo or
+branding was changed. The immutable approved HTML reference and generated assets
+remain byte-identical; the correction is in the existing runtime adapters.
+
+Verification: 75 focused JavaScript checks passed, including the new exact-text,
+round/status/mode, placement and backend MIME regression checks. MIME generation
+uses the real backend message builder without calling Gmail. Browser checks on
+the isolated synthetic preview verified all four scheduling template options,
+pending guidance, exclusions, exact clipboard text and downloaded HTML. Desktop
+and mobile screenshots were inspected locally. No real email or office-record
+write was performed; no deployment or GitHub push was made.

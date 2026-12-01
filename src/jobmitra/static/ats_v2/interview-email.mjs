@@ -31,5 +31,6 @@ export function interviewContent(data,base,{get,escapeHtml,context={},recipients
  if(mode==='Online'){if(meeting)content.details.push({label:'Meeting Link',value:/^https?:\/\//i.test(meeting)?`<a href="${escapeHtml(meeting)}">${escapeHtml(meeting)}</a>`:escapeHtml(meeting)});if(meetingId)content.details.push({label:'Meeting ID',value:escapeHtml(meetingId)});const pass=get(status==='technical_interview'?'technicalPasscode':status==='final_completed'?'finalPasscode':'interviewPasscode');if(pass)content.details.push({label:'Meeting passcode',value:escapeHtml(pass)});}
  if(mode==='In person'&&get(status==='f2f_company'?'f2fVenue':'interviewVenue'))content.details.push({label:'Venue',value:escapeHtml(get(status==='f2f_company'?'f2fVenue':'interviewVenue'))});
  if(mode==='Telephone'&&get('interviewCallingInstructions'))content.details.push({label:'Calling instructions',value:escapeHtml(get('interviewCallingInstructions'))});
- if(confirmed)content.readinessHtml=readiness(mode);if(shared)content.hideReview=true;return content;
+ // Preparation guidance also belongs in pending online drafts; sending still requires a confirmed schedule.
+ if(mode==='Online'||confirmed)content.readinessHtml=readiness(mode);if(shared)content.hideReview=true;return content;
 }

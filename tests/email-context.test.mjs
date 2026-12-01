@@ -9,7 +9,7 @@ const approved=JSON.parse(source.match(/const EMAIL_STUDIO_DOCUMENT=("(?:\\.|[^"
 const corrected=contextualEmailDocument(approved);
 test('context correction preserves approved HTML/CSS, table rendering and logo bytes',()=>{
  assert.equal(corrected.replace(/<script>[\s\S]*?<\/script>/,''),approved.replace(/<script>[\s\S]*?<\/script>/,''));
- assert.equal(corrected.slice(corrected.indexOf('function detailRow'),corrected.indexOf('function updateStageFields')).replace('`Dear <strong>${escapeHtml(companyRecipient())}</strong>,`','`Hi <strong>${data.company}</strong>,`').replace("const customNote = content.suppressNote?'':get('personalNote');","const customNote = get('personalNote');"),approved.slice(approved.indexOf('function detailRow'),approved.indexOf('function updateStageFields')));
+ assert.equal(corrected.slice(corrected.indexOf('function detailRow'),corrected.indexOf('function updateStageFields')).replace('`Dear <strong>${escapeHtml(companyRecipient())}</strong>,`','`Hi <strong>${data.company}</strong>,`').replace("const customNote = content.suppressNote?'':get('personalNote');","const customNote = get('personalNote');").replace("      ${content.readinessHtml||''}\n      ${stageBodyHtml}","      ${stageBodyHtml}\n      ${content.readinessHtml||''}"),approved.slice(approved.indexOf('function detailRow'),approved.indexOf('function updateStageFields')));
  new Function(corrected.match(/<script>([\s\S]*?)<\/script>/)[1]);
 });
 function render(status,complete=false){
