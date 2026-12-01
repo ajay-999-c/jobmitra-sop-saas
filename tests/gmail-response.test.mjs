@@ -53,13 +53,14 @@ for(const [status,history] of [[500,'Sending'],[400,null],[500,'Accepted by Gmai
   const recipient={allowed:true,candidate_id:42,candidate_name:'Mock Candidate',intended_recipient:'candidate@example.test',actual_recipient:'candidate@example.test',recipient_context:'mock-context'};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
    if(url.endsWith('/status'))return new Response(JSON.stringify({enabled:true,mode:'live',deployment:'windows_office',status:'Gmail Connected'}));
-   if(url.includes('/context/'))return new Response(JSON.stringify(recipient));
+   if(url.includes('/draft-context/'))return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',candidate_email:'candidate@example.test',job_id:null,company_id:null,draft_context:'mock-context',contacts:[]}));
+   if(url.endsWith('/review')){const proposed=JSON.parse(options.body);return new Response(JSON.stringify({recipients:proposed.recipients,warnings:[],review_digest:'mock-review'}));}
    if(url.endsWith('/send')){posts++;reference=JSON.parse(options.body).reference;assert.equal(options.headers['Idempotency-Key'],reference);return new Response('Internal Server Error',{status});}
    if(url.includes('/history/')){historyReads++;return new Response(JSON.stringify({items:history?[{status:history,email_reference:reference,gmail_message_id:history==='Accepted by Gmail'?'mock-accepted':null}]:[]}));}
    throw Error('Unexpected mocked request');
   });
   const c=composer();
-  await bindGmailSend(c.frame,{candidateId:42,candidateName:'Mock Candidate',candidateEmail:'candidate@example.test'});
+  await bindGmailSend(c.frame,{candidateId:42,candidateName:'Mock Candidate',candidateEmail:'candidate@example.test'},{createEditor:()=>({get:()=>[{type:'TO',name:'Mock Candidate',email:recipient.actual_recipient,source:'candidate',contact_id:null}],error:()=>'',setLocked(){},selectTemplate(){}})});
   const [,send,resend,result]=c.top.inserted.children;
   assert.equal(send.disabled,false);
   await send.click();
@@ -70,5 +71,27 @@ for(const [status,history] of [[500,'Sending'],[400,null],[500,'Accepted by Gmai
   if(history==='Accepted by Gmail')assert.ok(result.textContent.includes('mock-accepted'));
   if(!history)assert.ok(result.textContent.includes('Check email history'));
   if(history==='Sending')assert.equal(resend.hidden,true);
+ });
+}
+
+for(const mode of ['accepted','changed_during_review','cancelled']){
+ test(`final recipient/content review ${mode} never sends an unconfirmed or stale draft`,async t=>{
+  const originalWindow=globalThis.window;globalThis.window={dispatchEvent(){}};
+  t.after(()=>{if(originalWindow===undefined)delete globalThis.window;else globalThis.window=originalWindow;});
+  const c=composer(),rows=[{type:'TO',name:'Candidate',email:'candidate@example.test',source:'candidate',contact_id:null},{type:'BCC',name:'Manual contact',email:'manual@example.test',source:'manual',contact_id:null}];
+  let reviews=0,posts=0,confirmation='';
+  c.frame.contentDocument.defaultView.confirm=text=>{confirmation=text;return mode!=='cancelled';};
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+   if(url.endsWith('/status'))return new Response(JSON.stringify({enabled:true,mode:'live',status:'Gmail Connected'}));
+   if(url.includes('/draft-context/'))return new Response(JSON.stringify({candidate_id:42,candidate_name:'Mock Candidate',job_id:null,company_id:null,draft_context:'canonical-snapshot'}));
+   const body=JSON.parse(options.body);
+   if(url.endsWith('/review')){reviews++;if(mode==='changed_during_review')c.fields.emailSubject.value='Changed during review';return new Response(JSON.stringify({recipients:body.recipients,warnings:['Confirm manual address authorization'],review_digest:'reviewed-content'}));}
+   if(url.endsWith('/send')){posts++;assert.deepEqual(body.recipients,rows);assert.equal(body.review_digest,'reviewed-content');assert.equal(body.acknowledge_recipient_risk,true);assert.equal(body.html,c.fields.emailBody.firstElementChild.outerHTML);assert.equal(body.plain,c.fields.emailBody.innerText);return new Response(JSON.stringify({status:'Accepted by Gmail',email_reference:body.reference,gmail_message_id:'mock-review'}));}
+   throw Error('Unexpected mocked request');
+  });
+  await bindGmailSend(c.frame,{candidateId:42,candidateName:'Mock Candidate',candidateEmail:'candidate@example.test'},{createEditor:()=>({get:()=>rows,error:()=>'',setLocked(){},selectTemplate(){}})});
+  const [,send,,result]=c.top.inserted.children;await send.click();assert.equal(reviews,1);
+  if(mode==='accepted'){assert.equal(posts,1);assert.ok(confirmation.includes('Bcc: Manual contact <manual@example.test>'));assert.ok(confirmation.includes('Confirm manual address authorization'));assert.ok(result.textContent.includes('mock-review'));await send.click();assert.equal(posts,1);}
+  else{assert.equal(posts,0);if(mode==='changed_during_review'){assert.equal(confirmation,'');assert.ok(result.textContent.includes('draft changed'));}else assert.equal(result.textContent,'Nothing sent.');}
  });
 }

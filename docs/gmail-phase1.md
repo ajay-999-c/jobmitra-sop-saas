@@ -1,5 +1,9 @@
 # Gmail — Mac development modes
 
+The current integrated composer also supports [reviewed multiple recipients](gmail-recipients.md).
+That workflow supersedes the historical single-address/read-only composer behavior
+described below; legacy single-recipient API claims remain compatible.
+
 Gmail is disabled by default. Both modes require the explicit Mac loopback V12
 development profile and `gmail.send` authorization. Test mode retains the existing
 **Pooja Jobmitra** sample restriction. Live mode resolves each selected candidate’s

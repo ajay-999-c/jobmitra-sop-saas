@@ -381,8 +381,9 @@ Invoke-RestMethod 'http://192.168.1.51:8002/api/v12/gmail/status'
 
 Expect `Gmail Connected`, `enabled=true`, `mode=live`, `deployment=windows_office`.
 Status may refresh an expired runtime token; it never sends email. Live mode uses
-the selected candidate's current registered address; test-recipient redirection is
-not enabled. Do not click Send Email during verification.
+the [reviewed recipient list](gmail-recipients.md), defaulting to the selected
+candidate or selected JD company contact for its template. Test-recipient
+redirection is not enabled. Do not click Send Email during verification.
 
 Office LAN remains shared network authorization, not an authenticated employee
 identity. Recruiter assignment never authorizes sending by itself; history leaves

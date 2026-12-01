@@ -15,6 +15,7 @@ from sqlalchemy import text
 from jobmitra.modules.ats_v2.common import AtsError, one, utc_now
 from jobmitra.modules.ats_v2.database import transaction
 
+from . import gmail_recipients as delivery
 from . import gmail_service as gmail
 
 TEMPLATES = frozenset(
@@ -34,6 +35,8 @@ TEMPLATES = frozenset(
         "offer_received",
         "joined",
         "not_selected",
+        "candidate_submission",
+        "f2f_company",
     }
 )
 ATTEMPT, RESULT = "EMAIL_SEND_ATTEMPT", "EMAIL_SEND_RESULT"
@@ -57,12 +60,26 @@ class SendInput(BaseModel):
     bcc: list[str] = Field(default_factory=list, max_length=100)
     resend_of: UUID | None = None
     confirm_resend: bool = False
+    recipients: list[delivery.Recipient] | None = Field(default=None, max_length=50)
+    draft_context: str | None = Field(default=None, max_length=64)
+    review_digest: str | None = Field(default=None, max_length=64)
+    acknowledge_recipient_risk: bool = False
+    context_fields: dict[str, str] = Field(default_factory=dict, max_length=8)
 
     @field_validator("subject")
     @classmethod
     def single_subject(cls, value):
         if not value.strip() or any(ord(c) < 32 or ord(c) == 127 for c in value):
             raise ValueError("Use a single-line email subject.")
+        return value
+
+    @field_validator("context_fields")
+    @classmethod
+    def draft_fields(cls, value):
+        if set(value) - {"candidate_name", "job_title", "company_name", "location"} or any(
+            len(v) > 300 or any(ord(c) < 32 or ord(c) == 127 for c in v) for v in value.values()
+        ):
+            raise ValueError("Use supported, single-line draft context fields.")
         return value
 
 
@@ -161,6 +178,8 @@ def recipient_context(conn, settings, candidate_id):
 def _context(conn, settings, data):
     if data.template_id not in TEMPLATES:
         raise AtsError("This template remains a manual/copy email workflow.")
+    if data.template_id in delivery.COMPANY_TEMPLATES:
+        raise AtsError("Company templates require explicit recipient review.")
     recipient = recipient_context(conn, settings, data.candidate_id)
     if not recipient["allowed"]:
         raise AtsError(recipient["detail"], 403 if settings.gmail_mode == "test" else 422)
@@ -199,6 +218,15 @@ def _context(conn, settings, data):
     return link, company, recipient
 
 
+def review(engine, settings, data):
+    if data.template_id not in TEMPLATES or data.recipients is None:
+        raise AtsError("Choose a supported template and review its recipients.")
+    with engine.connect() as conn:
+        _, recipients, warnings, digest = delivery.finalize(conn, settings, data)
+    gmail.message(settings, data, str(data.reference), recipients=recipients)
+    return {"recipients": recipients, "warnings": warnings, "review_digest": digest}
+
+
 def dispatch(engine, settings, data):
     gmail.validate_configuration(settings)
     if not settings.gmail_enabled:
@@ -207,12 +235,18 @@ def dispatch(engine, settings, data):
     # Serialize only the short claim transaction, never hold it over Gmail I/O.
     with transaction(engine) as conn:
         entries = history(conn)
+        fingerprints = {digest}
+        # A UI upgrade cannot turn an earlier single-candidate send into permission
+        # to send it again. Legacy durable claims retain their original hash.
+        if data.recipients and len(data.recipients) == 1 and data.recipients[0].type == "TO":
+            old = data.model_copy(update={"recipients": None, "context_fields": {}})
+            fingerprints.add(gmail.fingerprint(old, mode=settings.gmail_mode))
         existing = next((e for e in entries if e["email_reference"] == ref), None)
         if existing:
-            if existing["fingerprint"] != digest:
+            if existing["fingerprint"] not in fingerprints:
                 raise AtsError("This send reference was already used for different content.", 409)
             return public(existing)
-        previous = next((e for e in reversed(entries) if e["fingerprint"] == digest), None)
+        previous = next((e for e in reversed(entries) if e["fingerprint"] in fingerprints), None)
         if data.resend_of:
             prior = next((e for e in entries if e["email_reference"] == str(data.resend_of)), None)
             if (
@@ -234,10 +268,22 @@ def dispatch(engine, settings, data):
                 return public(child)
         elif previous:
             return public(previous)
-        link, company, recipient = _context(conn, settings, data)
-        raw = gmail.message(
-            settings, data, ref, recipient=recipient["actual_recipient"]
-        )  # validate before persisting a claim
+        finalized = None
+        if data.recipients is not None:
+            if data.template_id not in TEMPLATES:
+                raise AtsError("Unsupported email template.")
+            ctx, finalized, warnings, reviewed = delivery.finalize(conn, settings, data)
+            if data.review_digest != reviewed or (warnings and not data.acknowledge_recipient_risk):
+                raise AtsError(
+                    "Review and explicitly confirm the finalized recipients and warnings.", 409
+                )
+            link, company = ctx["jd_candidate_id"], ctx["company_id"]
+            first = next(r["email"] for r in finalized if r["type"] == "TO")
+            recipient = {"intended_recipient": first, "actual_recipient": first}
+            raw = gmail.message(settings, data, ref, recipients=finalized)
+        else:
+            link, company, recipient = _context(conn, settings, data)
+            raw = gmail.message(settings, data, ref, recipient=recipient["actual_recipient"])
         entry = {
             "email_reference": ref,
             "fingerprint": digest,
@@ -264,6 +310,13 @@ def dispatch(engine, settings, data):
             "failure_reason": None,
             "resend_of": str(data.resend_of) if data.resend_of else None,
         }
+        if finalized is not None:
+            entry.update(
+                recipients=finalized,
+                context_fields=data.context_fields,
+                recipient_warnings=warnings,
+                review_digest=reviewed,
+            )
         _append(conn, ATTEMPT, entry)
     # The claim is committed even if the process dies or the client disconnects.
     try:

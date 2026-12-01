@@ -1,14 +1,16 @@
 // Integration only: approved documents own their templates, wording and rendering.
 import {bindGmailSend} from './gmail-send.mjs';
 import {contextualEmailDocument} from './email-context.mjs';
-const sessions=new WeakMap(),frames=new Set();
+import {pipelineEmailContext} from './pipeline-email.mjs';
+const sessions=new WeakMap(),frames=new Set(),pendingLoads=new WeakMap();
+let loadSerial=0;
 const fingerprint=doc=>JSON.stringify([...doc.querySelectorAll('input,select,textarea,[contenteditable="true"]')].map(e=>[e.id||e.name,e.type==='checkbox'||e.type==='radio'?e.checked:e.isContentEditable?e.innerHTML:e.value]));
 export const hasEmailChanges=frame=>{const s=sessions.get(frame);return !!(s&&frame.contentDocument&&fingerprint(frame.contentDocument)!==s.baseline);};
 export function allowEmailReplacement(frame,key){
  const s=sessions.get(frame);
  return !s||s.key===key||!hasEmailChanges(frame)||window.confirm('This email has unsaved edits. Replace it with the new context?');
 }
-function remember(frame,key){sessions.set(frame,{key,baseline:fingerprint(frame.contentDocument)});frames.add(frame);}
+function remember(frame,key){sessions.set(frame,{key,document:frame.contentDocument,baseline:fingerprint(frame.contentDocument)});frames.add(frame);}
 window.addEventListener('beforeunload',event=>{if([...frames].some(f=>f.isConnected&&hasEmailChanges(f))){event.preventDefault();event.returnValue='';}});
 
 export async function copyEmailContent(doc,html,text){
@@ -35,19 +37,33 @@ function bindCopy(doc,ids,subjectId){
  },true);}
 }
 async function load(frame,html){
- await new Promise((resolve,reject)=>{frame.onload=()=>{if(!frame.contentDocument){reject(Error('Email Studio could not be loaded.'));return;}resolve();};frame.srcdoc=html;});
+ pendingLoads.get(frame)?.();
+ const token=String(++loadSerial);
+ return new Promise((resolve,reject)=>{const cancel=()=>resolve(null);pendingLoads.set(frame,cancel);frame.onload=()=>{if(pendingLoads.get(frame)!==cancel)return;if(!frame.contentDocument){pendingLoads.delete(frame);reject(Error('Email Studio could not be loaded.'));return;}if(frame.contentDocument.querySelector('meta[name="jobmitra-email-load"]')?.content!==token)return;pendingLoads.delete(frame);resolve(frame.contentDocument);};frame.srcdoc=html.replace('<head>','<head><meta name="jobmitra-email-load" content="'+token+'">');});
 }
 export async function loadCandidateEmail(frame,html,context,key='manual:updates'){
- if(sessions.get(frame)?.key===key)return true;
+ if(sessions.get(frame)?.key===key&&sessions.get(frame)?.document===frame.contentDocument&&!pendingLoads.has(frame))return true;
  if(!allowEmailReplacement(frame,key))return false;
  const bridge='window.JobmitraEmailStudio=Object.freeze({setContext:applyStudioContext});';
  if(!html.includes(bridge))throw Error('Approved Email Studio validation bridge is unavailable.');
- await load(frame,contextualEmailDocument(html).replace(bridge,bridge+'window.JobmitraEmailStudioCopyAllowed=validate;'));
- const doc=frame.contentDocument,win=frame.contentWindow;
+ const corrected=contextualEmailDocument(html).replace('window.JobmitraEmailStudio=Object.freeze', 'window.JobmitraEmailStudioCopyAllowed=validate;window.JobmitraEmailStudio=Object.freeze');
+ const doc=await load(frame,corrected);if(!doc||frame.contentDocument!==doc)return false;
+ const win=frame.contentWindow;context=context?{...context}:null;
  if(context){doc.getElementById('roundName').value=context.roundName||'';win.JobmitraEmailStudio.setContext(context);}
  const sample=doc.getElementById('sampleBtn');sample.hidden=!context;
  if(context){sample.textContent='Reload candidate details';sample.addEventListener('click',event=>{event.stopImmediatePropagation();if(hasEmailChanges(frame)&&!window.confirm('Replace unsaved edits with the candidate details?'))return;win.JobmitraEmailStudio.setContext(context);remember(frame,key);},true);}
- bindCopy(doc,['copyEmailBtn','copySubjectBtn'],'emailSubject');void bindGmailSend(frame,context).catch(()=>notice(doc,'Gmail is unavailable. Existing manual copy remains available.'));win.addEventListener('jobmitra-email-sent',()=>remember(frame,key));remember(frame,key);return true;
+ let contextEpoch=0;
+ doc.getElementById('candidateStatus').addEventListener('change',async()=>{
+  if(!context?.jobId)return;
+  const ticket=++contextEpoch,status=doc.getElementById('candidateStatus').value;
+  win.JobmitraEmailContextPending=true;
+  try{const updated=await pipelineEmailContext({api:async path=>{const response=await fetch(path,{credentials:'same-origin',cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Email context is unavailable.');return data;}},{...context,status,templateOverride:true,candidates:context.candidates||[{id:context.candidateId}]});if(ticket!==contextEpoch||frame.contentDocument!==doc)return;Object.assign(context,updated);win.JobmitraEmailStudio.refreshContext(context);win.JobmitraEmailContextPending=false;doc.dispatchEvent(new Event('jobmitra-context-ready'));}
+  catch(error){if(ticket===contextEpoch&&frame.contentDocument===doc)notice(doc,error.message+' Reopen the selected JD email context.');}
+ });
+ doc.getElementById('notSelectedQuick').addEventListener('click',()=>doc.getElementById('candidateStatus').dispatchEvent(new Event('change',{bubbles:true})));
+ const validated=win.JobmitraEmailStudioCopyAllowed;win.JobmitraEmailStudioCopyAllowed=()=>{if(win.JobmitraEmailContextPending){notice(doc,'Wait for the selected JD and template context to load.');return false;}return validated()&&(!win.JobmitraDraftRecipientsValid||win.JobmitraDraftRecipientsValid());};
+ let editedWhileConnecting=false;const mark=event=>{if(event.isTrusted)editedWhileConnecting=true;};doc.addEventListener('input',mark,true);doc.addEventListener('change',mark,true);
+ bindCopy(doc,['copyEmailBtn','copySubjectBtn'],'emailSubject');void bindGmailSend(frame,context).then(()=>{if(frame.contentDocument===doc&&!editedWhileConnecting)remember(frame,key);}).catch(()=>notice(doc,'Gmail is unavailable. Existing manual copy remains available.')).finally(()=>{doc.removeEventListener('input',mark,true);doc.removeEventListener('change',mark,true);});win.addEventListener('jobmitra-email-sent',()=>remember(frame,key));remember(frame,key);return true;
 }
 
 export async function loadProposalEmail(frame,context=null){

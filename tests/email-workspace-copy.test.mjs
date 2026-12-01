@@ -29,3 +29,15 @@ test('contextual drafts distinguish historical stages sharing the same template'
  for(const viewStage of ['CONTACT','SCREENING'])await window.JobmitraUnified.openEmailStudio({jobId:'1',viewStage,candidates:[{id:'1'}]});
  assert.equal(keys.length,2);assert.notEqual(keys[0],keys[1]);
 });
+
+test('an obsolete iframe load cannot populate a newer candidate draft',async()=>{
+ const loader=source.slice(source.indexOf('async function load(frame,html)'),source.indexOf('export async function loadCandidateEmail'));
+ const context=vm.createContext({pendingLoads:new WeakMap(),loadSerial:0});vm.runInContext(loader,context);
+ const frame={},first=context.load(frame,'<html><head></head><body>First candidate</body></html>'),oldHandler=frame.onload;
+ const token1=frame.srcdoc.match(/content="(\d+)"/)[1];
+ const second=context.load(frame,'<html><head></head><body>Second candidate</body></html>'),token2=frame.srcdoc.match(/content="(\d+)"/)[1];
+ assert.equal(await first,null);assert.notEqual(token1,token2);
+ let resolved=false;second.then(()=>{resolved=true;});
+ frame.contentDocument={querySelector:()=>({content:token1})};oldHandler();frame.onload();await Promise.resolve();assert.equal(resolved,false);
+ const latest={querySelector:()=>({content:token2})};frame.contentDocument=latest;frame.onload();assert.equal(await second,latest);
+});

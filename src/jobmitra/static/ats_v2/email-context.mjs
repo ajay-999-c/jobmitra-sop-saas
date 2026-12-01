@@ -7,7 +7,13 @@ export function contextualEmailDocument(html){
  const companyTemplates=new Set(['interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','joined']);
  const discloseCompany=s=>companyTemplates.has(s);
  const completedCustom=()=>get('candidateStatus')==='custom_round'&&integratedContext.roundCompleted===true;
- const companyRecipient=()=>companyContactOptions.find(c=>c.email.toLowerCase()===get('recipientEmail').toLowerCase())?.name||(integratedContext.companyEmail?.toLowerCase()===get('recipientEmail').toLowerCase()?integratedContext.companyContactName:'')||'Hiring Team';`);
+ const companyRecipient=()=>window.JobmitraDraftRecipients?.().find(r=>r.type==='TO')?.name||companyContactOptions.find(c=>c.email.toLowerCase()===get('recipientEmail').toLowerCase())?.name||(integratedContext.companyEmail?.toLowerCase()===get('recipientEmail').toLowerCase()?integratedContext.companyContactName:'')||'Hiring Team';`);
+ replace('window.JobmitraEmailStudio=Object.freeze({setContext:applyStudioContext});',`window.JobmitraEmailStudio=Object.freeze({setContext:applyStudioContext,refreshContext:ctx=>{
+      integratedContext={...integratedContext,...ctx};
+      for(const [id,key] of Object.entries({candidateName:'candidateName',jobPosition:'jobTitle',companyName:'companyName',jobLocation:'location'}))if(ctx[key]||id==='companyName')$(id).value=ctx[key]||'';
+      $('submissionContact').value=ctx.companyContactName||'';
+      setCompanyContactOptions(ctx.companyContacts||[]);build();
+    }});`);
  replace('      clearRecipientState();\n      // Context may',`      clearRecipientState();
       integratedContext={...ctx};
       for(const id of ['candidateName','jobPosition','companyName','jobLocation','roundName','interviewDate','interviewTime','joiningDate','technicalDate','technicalTime','technicalMeetingLink','technicalMeetingId','finalDate','finalTime','finalMeetingLink','finalMeetingId','f2fDate','f2fTime','f2fVenue','nextDate','nextTime','personalNote'])$(id).value='';
@@ -39,9 +45,9 @@ export function contextualEmailDocument(html){
       if(!originalValidate())return false;
       const s=get('candidateStatus'),body=$('emailBody').innerText,subject=$('emailSubject').value;
       if(integratedContext.candidateId&&get('candidateName')!==integratedContext.candidateName){showToast('Candidate name does not match this canonical profile. Reload candidate details.',true);return false;}
-      if(integratedContext.jobId&&(discloseCompany(s)||['candidate_submission','f2f_company'].includes(s))&&(!integratedContext.companyDisclosed||get('companyName')!==integratedContext.companyName)){showToast('Hiring company is unavailable or differs from the selected JD. Open the correct interview context.',true);return false;}
+      if(integratedContext.jobId&&(discloseCompany(s)||['candidate_submission','f2f_company'].includes(s))&&(!integratedContext.companyDisclosed||(integratedContext.companyName&&get('companyName')!==integratedContext.companyName))){showToast('Hiring company is unavailable or differs from the selected JD. Open the correct interview context.',true);return false;}
       if(integratedContext.jobId&&get('jobPosition')!==integratedContext.jobTitle){showToast('Job title does not match the selected JD. Reload candidate details.',true);return false;}
-      if(/\\[(?:company|candidate name|position|location|interview round|interview date|interview time|date|time|day)\\]/i.test(subject+' '+body)){showToast('Complete the missing contextual fields shown in brackets before copying or sending.',true);return false;}
+      if(/\\[(?:company|candidate name|position|job title|location|interview round|interview date|interview time|date|time|day)\\]/i.test(subject+' '+body)){showToast('Complete the missing contextual fields shown in brackets before copying or sending.',true);return false;}
       return true;
     }
     function originalValidate() {`);

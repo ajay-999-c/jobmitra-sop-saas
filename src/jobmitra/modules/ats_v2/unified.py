@@ -775,6 +775,7 @@ def email_context(
     contact_id=None,
     selected_stage=None,
     selected_round_id=None,
+    template_id=None,
 ):
     with engine.connect() as conn:
         candidate = one(conn, "candidates", candidate_id)
@@ -816,7 +817,23 @@ def email_context(
             contact = next(
                 (r for r in contacts if r.get("is_primary_email") and r.get("email")), None
             ) or next((r for r in contacts if r.get("email")), {})
-        disclosed = audience == "COMPANY" or target["stage_code"] in {"ROUND", "SELECTED", "JOINED"}
+        from jobmitra.modules.email_studio.gmail_history import TEMPLATES
+
+        if template_id and template_id not in TEMPLATES:
+            raise AtsError("Choose an existing Email Studio template.")
+        # Explicit template changes are resolved against this JD, never another
+        # membership. Confidential templates retain their existing redaction.
+        private_templates = {
+            "jobmitra_screening",
+            "screening_completed",
+            "screening_cleared",
+            "not_selected",
+        }
+        disclosed = (
+            template_id not in private_templates
+            if template_id
+            else audience == "COMPANY" or target["stage_code"] in {"ROUND", "SELECTED", "JOINED"}
+        )
         company_name = company["company_name"] if disclosed else None
         greeting = (
             (contact.get("contact_name") or "Hiring team")

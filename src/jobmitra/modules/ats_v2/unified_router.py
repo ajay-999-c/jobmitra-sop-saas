@@ -187,6 +187,7 @@ def email_context(
     contact_id: UUID | None = None,
     selected_stage: Stage | None = None,
     selected_round_id: str | None = Query(default=None, min_length=1, max_length=200),
+    template_id: str | None = Query(default=None, max_length=60),
 ):
     return unified.email_context(
         engine,
@@ -196,6 +197,7 @@ def email_context(
         str(contact_id) if contact_id else None,
         selected_stage,
         selected_round_id,
+        template_id,
     )
 
 

@@ -14,7 +14,7 @@ import tempfile
 import threading
 import zlib
 from email.message import EmailMessage
-from email.utils import formatdate
+from email.utils import formataddr, formatdate
 from functools import lru_cache
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -334,9 +334,9 @@ class _ReviewedHTML(HTMLParser):
         raise GmailError("Email declarations are unsupported.")
 
 
-def message(settings, data, reference, *, recipient=None):
+def message(settings, data, reference, *, recipient=None, recipients=None):
     if re.search(
-        r"\[(?:company|candidate name|position|location|interview round|interview date|"
+        r"\[(?:company|candidate name|position|job title|location|interview round|interview date|"
         r"interview time|date|time|day)\]",
         data.subject + data.plain + data.html,
         re.I,
@@ -347,9 +347,21 @@ def message(settings, data, reference, *, recipient=None):
         raise GmailError("Review both the email preview and subject before sending.")
     result = EmailMessage()
     result["From"] = address(settings.gmail_sender)
-    if settings.gmail_mode == "live" and recipient is None:
+    if settings.gmail_mode == "live" and recipient is None and recipients is None:
         raise GmailError("Resolve the canonical candidate recipient before live sending.")
-    result["To"] = address(recipient if recipient is not None else settings.gmail_test_recipient)
+    if recipients is not None:
+        for kind, header in [("TO", "To"), ("CC", "Cc"), ("BCC", "Bcc")]:
+            items = [
+                formataddr((r["name"], address(r["email"])), charset="utf-8")
+                for r in recipients
+                if r["type"] == kind
+            ]
+            if items:
+                result[header] = ", ".join(items)
+    else:
+        result["To"] = address(
+            recipient if recipient is not None else settings.gmail_test_recipient
+        )
     result["Subject"] = data.subject
     result["Date"] = formatdate(localtime=False)
     result["Message-ID"] = f"<jobmitra-{reference}@{settings.gmail_sender.split('@')[1]}>"
@@ -365,7 +377,7 @@ def message(settings, data, reference, *, recipient=None):
             cid="<jobmitra-logo>",
             disposition="inline",
         )
-    # No caller-controlled MIME headers, CC/BCC, file attachments or recipient lists.
+    # Only backend-validated recipients become MIME headers. No file attachments.
     return base64.urlsafe_b64encode(result.as_bytes()).decode("ascii")
 
 
@@ -468,8 +480,27 @@ def fingerprint(data, *, mode="test"):
     # Snapshot validation is not email content. Preserve old claim hashes across
     # recipient-context API upgrades and do not authorize duplicate deliveries.
     body = data.model_dump(
-        mode="json", exclude={"reference", "resend_of", "confirm_resend", "recipient_context"}
+        mode="json",
+        exclude={
+            "reference",
+            "resend_of",
+            "confirm_resend",
+            "recipient_context",
+            "review_digest",
+            "draft_context",
+            "acknowledge_recipient_risk",
+        },
     )
+    if data.recipients is None:
+        body.pop("recipients", None)
+        body.pop("context_fields", None)
+    else:
+        body["recipients"] = sorted(
+            [{k: r[k] for k in ("type", "email", "name")} for r in body["recipients"]],
+            key=lambda r: (r["type"], r["email"], r["name"]),
+        )
+        for key in ("intended_recipient", "actual_recipient", "cc", "bcc", "context_fields"):
+            body.pop(key, None)
     if mode != "test":
         body["delivery_mode"] = mode
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()

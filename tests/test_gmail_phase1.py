@@ -428,7 +428,9 @@ def test_context_and_recipient_guards(settings, sample, store):
         assert not audit.history(conn)
 
 
-@pytest.mark.parametrize("template", sorted(audit.TEMPLATES))
+@pytest.mark.parametrize(
+    "template", sorted(audit.TEMPLATES - {"candidate_submission", "f2f_company"})
+)
 def test_all_candidate_templates_mocked(settings, sample, template):
     engine, candidate = sample
     data = draft(candidate).model_copy(update={"template_id": template})

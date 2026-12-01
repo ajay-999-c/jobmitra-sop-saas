@@ -209,7 +209,18 @@ def test_test_mode_restriction_and_mode_specific_fingerprint(fixture_store, sett
     import hashlib
 
     body = legacy.model_dump(
-        mode="json", exclude={"reference", "resend_of", "confirm_resend", "recipient_context"}
+        mode="json",
+        exclude={
+            "reference",
+            "resend_of",
+            "confirm_resend",
+            "recipient_context",
+            "recipients",
+            "context_fields",
+            "draft_context",
+            "review_digest",
+            "acknowledge_recipient_risk",
+        },
     )
     assert (
         gmail.fingerprint(legacy)

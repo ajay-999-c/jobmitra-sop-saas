@@ -1,6 +1,6 @@
 """Explicit Mac loopback or verified Windows Office LAN sending authorization."""
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from jobmitra.core.local_v12 import loopback
 from jobmitra.core.workflow import same_origin
@@ -9,6 +9,7 @@ from jobmitra.modules.ats_v2.router import AtsRoute
 from jobmitra.modules.ats_v2.unified_router import Store
 
 from . import gmail_history as audit
+from . import gmail_recipients
 from . import gmail_service as gmail
 
 router = APIRouter(prefix="/api/v12/gmail", route_class=AtsRoute)
@@ -69,6 +70,25 @@ def send_email(data: audit.SendInput, request: Request, engine: Store):
         raise AtsError("The send reference and Idempotency-Key must match.")
     try:
         return audit.dispatch(engine, request.app.state.settings, data)
+    except gmail.GmailError as error:
+        raise AtsError(error.reason, 422) from None
+
+
+@router.get("/draft-context/{candidate_id}", dependencies=[Depends(authorized_request)])
+def draft_context(
+    candidate_id: int,
+    request: Request,
+    engine: Store,
+    job_id: int | None = Query(default=None, ge=1),
+):
+    with engine.connect() as conn:
+        return gmail_recipients.snapshot(conn, request.app.state.settings, candidate_id, job_id)
+
+
+@router.post("/review", dependencies=[Depends(authorized_request), Depends(same_origin)])
+def review(data: audit.SendInput, request: Request, engine: Store):
+    try:
+        return audit.review(engine, request.app.state.settings, data)
     except gmail.GmailError as error:
         raise AtsError(error.reason, 422) from None
 
