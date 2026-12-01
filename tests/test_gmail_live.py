@@ -220,6 +220,7 @@ def test_test_mode_restriction_and_mode_specific_fingerprint(fixture_store, sett
             "draft_context",
             "review_digest",
             "acknowledge_recipient_risk",
+            "communication",
         },
     )
     assert (

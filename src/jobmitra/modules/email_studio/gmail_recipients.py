@@ -111,6 +111,9 @@ def digest(value):
 
 
 def finalize(conn, settings, data):
+    from jobmitra.modules.ats_v2.interview_context import validate_communication
+
+    validate_communication(conn, data)
     ctx = snapshot(conn, settings, data.candidate_id, data.job_id)
     if data.draft_context != ctx["draft_context"]:
         raise AtsError(
@@ -195,7 +198,10 @@ def finalize(conn, settings, data):
         value = fields.get(key, "").strip()
         if not value:
             raise AtsError("Complete the missing context field: " + key.replace("_", " ") + ".")
-        if canonical and value != canonical:
+        canonical_private_title = (
+            key == "job_title" and data.template_id in private and value == ctx["job_title"]
+        )
+        if canonical and value != canonical and not canonical_private_title:
             raise AtsError(
                 "Email " + key.replace("_", " ") + " differs from the selected canonical context.",
                 409,
@@ -215,6 +221,9 @@ def finalize(conn, settings, data):
             "html": data.html,
             "plain": data.plain,
             "template": data.template_id,
+            "communication": data.communication.model_dump(mode="json")
+            if data.communication
+            else None,
         }
     )
     return ctx, recipients, warnings, review

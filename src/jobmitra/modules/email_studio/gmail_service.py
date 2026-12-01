@@ -491,6 +491,10 @@ def fingerprint(data, *, mode="test"):
             "acknowledge_recipient_risk",
         },
     )
+    if data.communication is None:
+        body.pop("communication", None)
+    elif "communication" in body:
+        body["communication"].pop("context_hash", None)
     if data.recipients is None:
         body.pop("recipients", None)
         body.pop("context_fields", None)

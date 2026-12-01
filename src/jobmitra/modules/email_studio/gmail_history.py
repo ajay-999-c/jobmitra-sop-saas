@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from jobmitra.modules.ats_v2.common import AtsError, one, utc_now
 from jobmitra.modules.ats_v2.database import transaction
+from jobmitra.modules.ats_v2.interview_context import Communication
 
 from . import gmail_recipients as delivery
 from . import gmail_service as gmail
@@ -60,6 +61,7 @@ class SendInput(BaseModel):
     bcc: list[str] = Field(default_factory=list, max_length=100)
     resend_of: UUID | None = None
     confirm_resend: bool = False
+    communication: Communication | None = None
     recipients: list[delivery.Recipient] | None = Field(default=None, max_length=50)
     draft_context: str | None = Field(default=None, max_length=64)
     review_digest: str | None = Field(default=None, max_length=64)
@@ -316,6 +318,9 @@ def dispatch(engine, settings, data):
                 context_fields=data.context_fields,
                 recipient_warnings=warnings,
                 review_digest=reviewed,
+                communication=data.communication.model_dump(mode="json")
+                if data.communication
+                else None,
             )
         _append(conn, ATTEMPT, entry)
     # The claim is committed even if the process dies or the client disconnects.

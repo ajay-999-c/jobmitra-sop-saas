@@ -868,40 +868,26 @@ def email_context(
 
             body, subject, job_title = redact(body), redact(subject), redact(job_title)
             round_name = redact(round_name) if round_name else None
-        round_completed = False
-        next_round_name = None
-        if target["stage_code"] == "ROUND":
-            rounds = list(
-                conn.execute(
-                    text(
-                        "SELECT * FROM jd_interview_rounds WHERE job_id=:j "
-                        "ORDER BY display_order,id"
-                    ),
-                    {"j": job_id},
-                ).mappings()
-            )
-            position = next(i for i, r in enumerate(rounds) if r["id"] == target["round_id"])
-            next_round_name = next(
-                (r["round_name"] for r in rounds[position + 1 :] if r["is_active"]), None
-            )
-            moves = conn.execute(
+        rounds = list(
+            conn.execute(
                 text(
-                    "SELECT before_json,after_json FROM recruitment_events "
-                    "WHERE jd_candidate_id=:id AND before_json IS NOT NULL "
-                    "AND after_json IS NOT NULL"
+                    "SELECT id,round_name,is_active FROM jd_interview_rounds "
+                    "WHERE job_id=:j ORDER BY display_order,id"
                 ),
-                {"id": link["id"]},
-            ).all()
-            for before, after in moves:
-                old, new = json.loads(before), json.loads(after)
-                if (
-                    old.get("stage_code") == "ROUND"
-                    and old.get("round_id") == target["round_id"]
-                    and new.get("stage_code") in {"ROUND", "SELECTED", "JOINED"}
-                    and (new.get("stage_code"), new.get("round_id"))
-                    != ("ROUND", target["round_id"])
-                ):
-                    round_completed = True
+                {"j": job_id},
+            ).mappings()
+        )
+        position = next((i for i, r in enumerate(rounds) if r["id"] == target["round_id"]), None)
+        next_round_name = (
+            next((r["round_name"] for r in rounds[position + 1 :] if r["is_active"]), None)
+            if position is not None
+            else None
+        )
+        from .interview_context import communication
+
+        interview = communication(
+            conn, candidate_id, job_id, target["stage_code"], target["round_id"]
+        )
         return {
             "audience": audience,
             "candidate_id": candidate_id,
@@ -932,14 +918,25 @@ def email_context(
             "current_round_id": link["round_id"],
             "historical_context": target.get("_historical", False),
             "round_name": round_name,
-            "round_completed": round_completed,
+            "round_completed": interview["round_completed"],
+            "interview_status": interview["interview_status"],
+            "attendance_confirmed": interview["attendance_confirmed"],
+            "schedule_confirmed": interview["schedule_confirmed"],
+            "communication_context": interview["communication_context"],
+            "recommended_template": interview["recommended_template"],
+            "external_interview": interview["external_interview"],
             "next_round_name": next_round_name,
             "selection_outcome": link.get("selection_outcome"),
             "joined_on": link.get("joined_on"),
             "subject": subject,
             "body": body,
             "contacts": [
-                {"id": r["id"], "name": r.get("contact_name"), "email": r.get("email")}
+                {
+                    "id": r["id"],
+                    "name": r.get("contact_name"),
+                    "email": r.get("email"),
+                    "position": r.get("designation") or "",
+                }
                 for r in contacts
             ]
             if disclosed

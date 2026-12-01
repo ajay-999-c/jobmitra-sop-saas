@@ -1,7 +1,9 @@
+import {interviewContent} from './interview-email.mjs';
 // Correct contextual fields/wording inside the immutable approved composer.
 // The document's HTML/CSS, centered tables, logo and MIME adapter stay unchanged.
 export function contextualEmailDocument(html){
  const replace=(before,after)=>{if(!html.includes(before)||html.indexOf(before)!==html.lastIndexOf(before))throw Error('Approved email context boundary changed.');html=html.replace(before,after);};
+ replace('const get = (id) => $(id).value.trim();',"const get = (id) => $(id)?.value?.trim()||'';");
  replace("let isDemo = false;",`let isDemo = false;
  let integratedContext={};
  const companyTemplates=new Set(['interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','joined']);
@@ -16,7 +18,7 @@ export function contextualEmailDocument(html){
     }});`);
  replace('      clearRecipientState();\n      // Context may',`      clearRecipientState();
       integratedContext={...ctx};
-      for(const id of ['candidateName','jobPosition','companyName','jobLocation','roundName','interviewDate','interviewTime','joiningDate','technicalDate','technicalTime','technicalMeetingLink','technicalMeetingId','finalDate','finalTime','finalMeetingLink','finalMeetingId','f2fDate','f2fTime','f2fVenue','nextDate','nextTime','personalNote'])$(id).value='';
+      for(const id of ['candidateName','jobPosition','companyName','jobLocation','roundName','interviewDate','interviewTime','joiningDate','technicalDate','technicalTime','technicalMeetingLink','technicalMeetingId','finalDate','finalTime','finalMeetingLink','finalMeetingId','f2fDate','f2fTime','f2fVenue','nextDate','nextTime','personalNote','interviewerName','roundInterviewer','interviewVenue','interviewCallingInstructions'])if($(id))$(id).value='';
       $('roundName').value=ctx.roundName||'';
       $('submissionContact').value=ctx.companyContactName||'';
       // Context may`);
@@ -39,10 +41,13 @@ export function contextualEmailDocument(html){
  replace('position on <strong>${f2fDay}, ${f2fDate}</strong>.','position at <strong>${company}</strong> on <strong>${f2fDay}, ${f2fDate}</strong>.');
  replace("{label:'Candidate',value:name},","{label:'Candidate',value:name},\n              {label:'Hiring company',value:company},");
  replace('`Hi <strong>${data.company}</strong>,`','`Dear <strong>${escapeHtml(companyRecipient())}</strong>,`');
+ replace('      return content;\n    }\n    function detailRow', `      return (${interviewContent.toString()})(data,content,{get,escapeHtml,context:integratedContext,recipients:window.JobmitraDraftRecipients?.()||[],readiness:companyInterviewReadinessHtml,checked:id=>!!$(id)?.checked,formatDate,formatTime});\n    }\n    function detailRow`);
+ replace("const customNote = get('personalNote');","const customNote = content.suppressNote?'':get('personalNote');");
+ replace("title:roleRaw,\n            sub:'',", "title:'Candidate Profiles for Your Review',\n            sub:'Please advise which profiles should proceed to the next recruitment stage.',");
  // Same validator is used by Copy and Gmail Send; no separate rendered body.
  replace('    function validate() {','    function originalValidate() {');
  replace('    function originalValidate() {',`    function validate(){
-      if(!originalValidate())return false;
+      const interviewValidation=window.JobmitraInterviewValidate?.();if(interviewValidation===false)return false;if(interviewValidation!==true&&!originalValidate())return false;
       const s=get('candidateStatus'),body=$('emailBody').innerText,subject=$('emailSubject').value;
       if(integratedContext.candidateId&&get('candidateName')!==integratedContext.candidateName){showToast('Candidate name does not match this canonical profile. Reload candidate details.',true);return false;}
       if(integratedContext.jobId&&(discloseCompany(s)||['candidate_submission','f2f_company'].includes(s))&&(!integratedContext.companyDisclosed||(integratedContext.companyName&&get('companyName')!==integratedContext.companyName))){showToast('Hiring company is unavailable or differs from the selected JD. Open the correct interview context.',true);return false;}

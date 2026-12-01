@@ -63,6 +63,10 @@ cannot replace the newer draft.
 
 ## History and uncertain outcomes
 
+Stage-aware interview drafts additionally retain an allowlisted communication
+record and canonical context proof. See [interview email enhancements](interview-email-enhancements.md)
+for attendance, historical-round selection and schedule validation rules.
+
 The existing immutable recruitment-event JSON stores the complete finalized
 recipient list, types, context, warnings, reference, status, timestamp and Gmail
 message/thread IDs. No new table or column is needed. Existing single-recipient

@@ -1,6 +1,7 @@
 // Integration only: approved documents own their templates, wording and rendering.
 import {bindGmailSend} from './gmail-send.mjs';
 import {contextualEmailDocument} from './email-context.mjs';
+import {installInterviewControls} from './interview-controls.mjs';
 import {pipelineEmailContext} from './pipeline-email.mjs';
 const sessions=new WeakMap(),frames=new Set(),pendingLoads=new WeakMap();
 let loadSerial=0;
@@ -52,6 +53,7 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  if(context){doc.getElementById('roundName').value=context.roundName||'';win.JobmitraEmailStudio.setContext(context);}
  const sample=doc.getElementById('sampleBtn');sample.hidden=!context;
  if(context){sample.textContent='Reload candidate details';sample.addEventListener('click',event=>{event.stopImmediatePropagation();if(hasEmailChanges(frame)&&!window.confirm('Replace unsaved edits with the candidate details?'))return;win.JobmitraEmailStudio.setContext(context);remember(frame,key);},true);}
+ installInterviewControls(doc,context);
  let contextEpoch=0;
  doc.getElementById('candidateStatus').addEventListener('change',async()=>{
   if(!context?.jobId)return;
