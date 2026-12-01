@@ -22,6 +22,20 @@ header{gap:24px}.demo{margin-left:auto}.sync-status{font-size:11px;color:#35764b
 :host .jd-clean-header .companyline{font-size:12px;margin-top:5px;gap:10px;flex-wrap:wrap}
 :host .jd-clean-header .ownerline{font-size:12px;color:var(--muted);margin:5px 0 0}
 :host .jd-clean-header .ownerline strong{color:var(--ink)}
+:host .jd-clean-header .hero{flex-wrap:wrap;row-gap:12px}
+:host .view-jd-toggle{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;font-size:12px;background:white}
+:host .view-jd-toggle svg{width:14px;height:14px;flex:none}
+:host .view-jd-toggle[aria-expanded=true] .jd-details-chevron{transform:rotate(180deg)}
+:host .jd-summary-details{flex:0 0 100%;min-width:0;max-height:350px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-top:1px solid var(--line);padding:12px 2px 0;font-size:12px;line-height:1.6}
+:host .jd-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px;margin:0}
+:host .jd-detail{min-width:0;overflow-wrap:anywhere}
+:host .jd-detail dt{font-size:11px;color:var(--muted);font-weight:600;margin:0 0 3px}
+:host .jd-detail dd{margin:0;white-space:pre-wrap}
+:host .jd-detail-long{grid-column:1/-1}
+:host .jd-detail-skills{display:flex;flex-wrap:wrap;gap:5px}
+:host .jd-detail-skills span{max-width:100%;white-space:normal;border:1px solid var(--line);border-radius:5px;background:#f7f8fa;padding:2px 7px;font-size:11px}
+@media(max-width:1000px){:host .jd-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){:host .jd-detail-grid{grid-template-columns:minmax(0,1fr)}}
 :host .jd-editor{max-width:1050px}.jd-editor .formgrid .field{min-width:0}.jd-editor .formgrid .field:has(textarea){grid-column:1/-1}
 :host .jd-editor details>summary{cursor:pointer;padding:16px 18px;border-bottom:1px solid var(--line);font-size:14px;font-weight:700}
 :host .jd-editor details .formgroup{border-bottom:0}.jd-editor .savebar{margin:0}

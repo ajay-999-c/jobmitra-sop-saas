@@ -24,6 +24,20 @@ export function workspaceStyles(){
 :host .jd-clean-header .companyline{font-size:12px;margin-top:5px;gap:10px;flex-wrap:wrap}
 :host .jd-clean-header .ownerline{font-size:12px;color:var(--muted);margin:5px 0 0}
 :host .jd-clean-header .ownerline strong{color:var(--ink)}
+:host .jd-clean-header .hero{flex-wrap:wrap;row-gap:12px}
+:host .view-jd-toggle{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;font-size:12px;background:white}
+:host .view-jd-toggle svg{width:14px;height:14px;flex:none}
+:host .view-jd-toggle[aria-expanded=true] .jd-details-chevron{transform:rotate(180deg)}
+:host .jd-summary-details{flex:0 0 100%;min-width:0;max-height:350px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-top:1px solid var(--line);padding:12px 2px 0;font-size:12px;line-height:1.6}
+:host .jd-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px;margin:0}
+:host .jd-detail{min-width:0;overflow-wrap:anywhere}
+:host .jd-detail dt{font-size:11px;color:var(--muted);font-weight:600;margin:0 0 3px}
+:host .jd-detail dd{margin:0;white-space:pre-wrap}
+:host .jd-detail-long{grid-column:1/-1}
+:host .jd-detail-skills{display:flex;flex-wrap:wrap;gap:5px}
+:host .jd-detail-skills span{max-width:100%;white-space:normal;border:1px solid var(--line);border-radius:5px;background:#f7f8fa;padding:2px 7px;font-size:11px}
+@media(max-width:1000px){:host .jd-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){:host .jd-detail-grid{grid-template-columns:minmax(0,1fr)}}
 :host .jd-editor{max-width:1050px}.jd-editor .formgrid .field{min-width:0}.jd-editor .formgrid .field:has(textarea){grid-column:1/-1}
 :host .jd-editor details>summary{cursor:pointer;padding:16px 18px;border-bottom:1px solid var(--line);font-size:14px;font-weight:700}
 :host .jd-editor details .formgroup{border-bottom:0}.jd-editor .savebar{margin:0}
@@ -65,7 +79,7 @@ export function workspaceMarkup(ui){
 <div class="workspace-picker" id="jdSwitch"><label for="jobPicker">Switch JD</label><select id="jobPicker" aria-label="Choose job requirement"></select></div>
 <p class="side-note" id="jdSidebarContext">Select a JD to manage its pipeline.</p></nav></aside>
 <main class="main"><div class="jd-main-actions" style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn secondary small" id="newJobBtn" type="button">＋ New JD</button></div>
-<div class="jd-clean jd-clean-header" id="jdSelectedHeader"><section class="hero"><div class="hero-left"><h1 id="heroTitle"></h1><div class="companyline"><span id="heroSubtitle"></span><span id="statusPill" class="status"></span></div><p class="ownerline">Assigned Recruiter <strong id="jdRecruiter"></strong></p></div>
-<div class="hero-right"><div id="jdTargetSummary" class="summary"></div><button id="resetBtn" class="btn icon" aria-label="Refresh current JD" title="Refresh current JD">↻</button><div id="jdContextActions"></div><button id="topSaveBtn" hidden>Review &amp; Save Workflow</button></div></section></div>
+<div class="jd-clean jd-clean-header" id="jdSelectedHeader"><section class="hero"><div class="hero-left"><h1 id="heroTitle"></h1><div class="companyline"><span id="heroSubtitle"></span><span id="statusPill" class="status"></span><button id="viewJDDetailsBtn" class="btn secondary small view-jd-toggle" type="button" aria-expanded="false" aria-controls="jdReadOnlyDetails" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h8"/></svg><span data-jd-details-label>View JD</span><svg class="jd-details-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button></div><p class="ownerline">Assigned Recruiter <strong id="jdRecruiter"></strong></p></div>
+<div class="hero-right"><div id="jdTargetSummary" class="summary"></div><button id="resetBtn" class="btn icon" aria-label="Refresh current JD" title="Refresh current JD">↻</button><div id="jdContextActions"></div><button id="topSaveBtn" hidden>Review &amp; Save Workflow</button></div><section id="jdReadOnlyDetails" class="jd-summary-details" role="region" aria-label="JD details" tabindex="0" hidden></section></section></div>
 <span id="breadcrumbCurrent" hidden></span><div id="jdSyncNotice" role="status"></div><div id="workspace"></div></main></div><div id="modalHost"></div><div aria-live="polite" class="toast" id="toast" role="status"></div>`;
 }
