@@ -460,20 +460,27 @@ def pipeline(engine, job_id):
 
 
 def batch_requirements(conn, job_id=None):
-    """One repeatable read snapshot, three set-based reads; no per-JD connections."""
+    """One repeatable read snapshot, set-based reads; no per-JD connections."""
     params = {"job": job_id}
-    requirements = [
-        job_record(r)
-        for r in conn.execute(
-            text(
-                job_select(conn)
-                + (" WHERE j.id=:job" if job_id is not None else "")
-                + " ORDER BY j.id DESC"
-            ),
-            params,
-        ).mappings()
-    ]
-    rounds, members = {}, {}
+    query = job_select(conn).replace(
+        "SELECT j.*", "SELECT j.*,metadata.payload_json AS round_metadata_json", 1
+    )
+    query += (
+        " LEFT JOIN (SELECT job_id,payload_json,"
+        "row_number() OVER(PARTITION BY job_id ORDER BY id DESC) AS latest "
+        "FROM recruitment_events WHERE event_type='ROUND_INTERNAL_DETAILS_UPDATED'"
+        + (" AND job_id=:job" if job_id is not None else "")
+        + ") AS metadata ON metadata.job_id=j.id AND metadata.latest=1"
+    )
+    requirements, metadata, rounds, members = [], {}, {}, {}
+    for row in conn.execute(
+        text(query + (" WHERE j.id=:job" if job_id is not None else "") + " ORDER BY j.id DESC"),
+        params,
+    ).mappings():
+        record = dict(row)
+        raw = record.pop("round_metadata_json")
+        metadata[record["id"]] = json.loads(raw).get("round_descriptions", {}) if raw else {}
+        requirements.append(job_record(record))
     for row in conn.execute(
         text(
             "SELECT * FROM jd_interview_rounds"
@@ -482,7 +489,9 @@ def batch_requirements(conn, job_id=None):
         ),
         params,
     ).mappings():
-        rounds.setdefault(row["job_id"], []).append(dict(row))
+        rounds.setdefault(row["job_id"], []).append(
+            {**dict(row), "short_description": metadata.get(row["job_id"], {}).get(row["id"], "")}
+        )
     for row in conn.execute(
         text(
             membership_select()

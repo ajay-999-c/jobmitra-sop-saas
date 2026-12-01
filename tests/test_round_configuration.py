@@ -1,6 +1,6 @@
 """Round metadata uses existing immutable configuration events on synthetic stores."""
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from test_gmail_live import fixture_store as store_fixture
 from test_unified_v12 import store, v2  # noqa: F401
 from test_v12_postgres_backend import pg_store  # noqa: F401
@@ -39,8 +39,27 @@ def test_internal_description_round_identity_and_older_client_compatibility(fixt
             ],
         ),
     )
+    queries = []
+
+    def count(*_):
+        queries.append(1)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        with engine.connect() as conn:
+            jobs.batch_requirements(conn, job["id"])
+        assert len(queries) == (3 if engine.dialect.name == "postgresql" else 4)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
     first, second = flow["rounds"]
     assert first["short_description"] == "INTERNAL ONLY: department assessment"
+    with engine.connect() as conn:
+        assert (
+            jobs.batch_requirements(conn, job["id"])[0]["workflow"]["rounds"][0][
+                "short_description"
+            ]
+            == first["short_description"]
+        )
     flow = jobs.save_workflow(
         engine,
         job["id"],
