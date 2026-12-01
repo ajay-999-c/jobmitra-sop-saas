@@ -106,6 +106,30 @@ class OfficeLANGuard:
 
     async def __call__(self, scope, receive, send):
         if self.policy.enabled and scope["type"] in {"http", "websocket"}:
+            from jobmitra.core.remote_access import verified
+
+            if verified(scope):
+                # Identity was validated on the separate ingress. Never grant the
+                # shared OFFICE_LAN role to a remote user; retain capability/RBAC.
+                if scope["type"] == "http" and scope.get("method") not in {
+                    "GET",
+                    "HEAD",
+                    "OPTIONS",
+                }:
+                    if scope.get("path") != "/api/v12/access":
+                        from starlette.requests import Request
+
+                        from jobmitra.modules.ats_v2.common import AtsError
+                        from jobmitra.modules.ats_v2.unified_access import access
+
+                        try:
+                            access(Request(scope))
+                        except AtsError:
+                            return await JSONResponse(
+                                {"detail": "Authorized workspace editing capability required."},
+                                status_code=403,
+                            )(scope, receive, send)
+                return await self.app(scope, receive, send)
             if not self.policy.allows(scope):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})

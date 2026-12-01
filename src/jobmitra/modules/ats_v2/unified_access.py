@@ -35,7 +35,9 @@ def issue(settings, token):
 
 def access(request, supervisor=False):
     settings = request.app.state.settings
-    if settings.office_lan_enabled:
+    from jobmitra.core.remote_access import verified
+
+    if settings.office_lan_enabled and not verified(request.scope):
         from jobmitra.core.office_lan import VERIFIED
 
         if not getattr(request.state, VERIFIED, False):

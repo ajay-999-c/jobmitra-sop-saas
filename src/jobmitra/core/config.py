@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     office_lan_enabled: bool = False
     office_lan_cidrs: str = ""
     office_lan_hosts: str = ""
+    remote_access_enabled: bool = False
+    remote_access_port: int = Field(default=8010, ge=1024, le=65535)
+    remote_access_origin: str = ""
+    remote_access_issuer: str = ""
+    remote_access_audience: str = ""
+    remote_access_emails: str = ""
     unified_v12_proposals_enabled: bool = False
     unified_v12_proposal_storage_root: Path | None = None
     unified_v12_operator_token: SecretStr | None = None

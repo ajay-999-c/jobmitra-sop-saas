@@ -34,8 +34,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings if settings is not None else get_settings()
     from jobmitra.core.local_v12 import LocalPreviewGuard, validate_direct_editing
     from jobmitra.core.office_lan import OfficeLANGuard, OfficePolicy
+    from jobmitra.core.remote_access import RemotePolicy, listener
 
     office_policy = OfficePolicy.from_settings(config)
+    remote_policy = RemotePolicy.from_settings(config)
     validate_direct_editing(config)
     # Optional Gmail configuration/credentials are validated by its own endpoints.
     # A sending failure must not prevent recruitment startup.
@@ -75,7 +77,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         raise RuntimeError(
                             "Office LAN mode requires existing V12 schema version 3."
                         )
-            yield
+            async with listener(app, remote_policy):
+                yield
         finally:
             if ats_engine is not None:
                 ats_engine.dispose()
