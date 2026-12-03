@@ -335,6 +335,9 @@ class _ReviewedHTML(HTMLParser):
 
 
 def message(settings, data, reference, *, recipient=None, recipients=None):
+    from .offer_attachments import for_draft
+
+    attachment = for_draft(data)
     if re.search(
         r"\[(?:company|candidate name|position|job title|location|interview round|interview date|"
         r"interview time|date|time|day)\]",
@@ -377,7 +380,13 @@ def message(settings, data, reference, *, recipient=None, recipients=None):
             cid="<jobmitra-logo>",
             disposition="inline",
         )
-    # Only backend-validated recipients become MIME headers. No file attachments.
+    if attachment:
+        blob, mime = data.attachment.checked
+        maintype, subtype = mime.split("/", 1)
+        result.add_attachment(
+            blob, maintype=maintype, subtype=subtype, filename=attachment["filename"]
+        )
+    # Only backend-validated recipients and bounded validated bytes enter MIME.
     return base64.urlsafe_b64encode(result.as_bytes()).decode("ascii")
 
 
@@ -491,6 +500,10 @@ def fingerprint(data, *, mode="test"):
             "acknowledge_recipient_risk",
         },
     )
+    if data.attachment is None:
+        body.pop("attachment", None)
+    else:
+        body["attachment"] = data.attachment.metadata()
     if data.communication is None:
         body.pop("communication", None)
     elif "communication" in body:

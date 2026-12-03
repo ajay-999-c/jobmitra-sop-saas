@@ -419,19 +419,22 @@ router.include_router(api)
 class AtsBodyLimit:
     """Cap new-module request bodies without changing legacy middleware behavior."""
 
-    def __init__(self, app, max_bytes):
+    def __init__(self, app, max_bytes, prefix="/api/ats-v2/", json_bytes=512000):
         self.app, self.max_bytes = app, max_bytes
+        self.prefix, self.json_bytes = prefix, json_bytes
 
     async def __call__(self, scope, receive, send):
         if (
             scope["type"] != "http"
-            or not scope.get("path", "").startswith("/api/ats-v2/")
+            or not scope.get("path", "").startswith(self.prefix)
             or scope.get("method") not in {"POST", "PATCH", "PUT"}
         ):
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers", []))
         limit = (
-            512000 if b"application/json" in headers.get(b"content-type", b"") else self.max_bytes
+            self.json_bytes
+            if b"application/json" in headers.get(b"content-type", b"")
+            else self.max_bytes
         )
         body = bytearray()
         while True:

@@ -18,6 +18,7 @@ from jobmitra.modules.ats_v2.interview_context import Communication
 
 from . import gmail_recipients as delivery
 from . import gmail_service as gmail
+from .offer_attachments import OfferAttachment, for_draft
 
 TEMPLATES = frozenset(
     {
@@ -34,6 +35,7 @@ TEMPLATES = frozenset(
         "final_completed",
         "selected",
         "offer_received",
+        "offer_letter",
         "joined",
         "not_selected",
         "candidate_submission",
@@ -67,6 +69,7 @@ class SendInput(BaseModel):
     review_digest: str | None = Field(default=None, max_length=64)
     acknowledge_recipient_risk: bool = False
     context_fields: dict[str, str] = Field(default_factory=dict, max_length=8)
+    attachment: OfferAttachment | None = None
 
     @field_validator("subject")
     @classmethod
@@ -178,6 +181,8 @@ def recipient_context(conn, settings, candidate_id):
 
 
 def _context(conn, settings, data):
+    if data.template_id == "offer_letter":
+        raise AtsError("Offer Letter requires explicit recipient and attachment review.")
     if data.template_id not in TEMPLATES:
         raise AtsError("This template remains a manual/copy email workflow.")
     if data.template_id in delivery.COMPANY_TEMPLATES:
@@ -226,7 +231,12 @@ def review(engine, settings, data):
     with engine.connect() as conn:
         _, recipients, warnings, digest = delivery.finalize(conn, settings, data)
     gmail.message(settings, data, str(data.reference), recipients=recipients)
-    return {"recipients": recipients, "warnings": warnings, "review_digest": digest}
+    return {
+        "recipients": recipients,
+        "warnings": warnings,
+        "review_digest": digest,
+        **({"attachment": for_draft(data)} if data.attachment else {}),
+    }
 
 
 def dispatch(engine, settings, data):
@@ -322,6 +332,8 @@ def dispatch(engine, settings, data):
                 if data.communication
                 else None,
             )
+        if data.attachment is not None:
+            entry["attachment"] = for_draft(data)
         _append(conn, ATTEMPT, entry)
     # The claim is committed even if the process dies or the client disconnects.
     try:

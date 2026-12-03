@@ -412,6 +412,7 @@ function header(){
       if(data.backWorkflow!==undefined){view='workflow';render();return}
       if(data.openPipeline!==undefined){view='pipeline';render();el('pipelineCandidateList')?.scrollIntoView({behavior:'smooth',block:'start'});return}
       if(data.composeSubmission!==undefined){composeSubmissionBatch();return}
+      if(data.composeOfferLetter){const c=draft.candidates.find(c=>c.id===data.composeOfferLetter);if(c)window.JobmitraUnified?.openEmailStudio?.({...emailContextForCandidate(c,'offer_letter'),templateOverride:true});return}
       if(data.composeCandidateEmail){composeCandidateEmail(data.composeCandidateEmail);return}
       if(data.moveNext){showCandidateAction(data.moveNext,'advance');return}
       if(data.markNotSelected){showCandidateAction(data.markNotSelected,'reject');return}

@@ -119,6 +119,7 @@ source=source.replace(' search();renderDetails();',` const acceptCandidateUpdate
 source=source.replace('renderScope();renderAnalytics();renderDirectory();renderCompany();refreshFromJD();',`window.addEventListener('jobmitra-native-update',()=>{state.companies=structuredClone(native.companies);state.placements=structuredClone(native.placements);state.available=structuredClone(native.people);renderScope();renderAnalytics();renderDirectory();renderCompany();});renderScope();renderAnalytics();renderDirectory();renderCompany();`);
 source=source.replace('return {name:master.name||c.name,experience:', 'return {id:c.id,name:master.name||c.name,experience:');
 source=source.replace('getContacts?.(draft.company)', 'getContacts?.(draft.companyId)');source=source.replaceAll('getContacts?.(draft.company)', 'getContacts?.(draft.companyId)');
+source=source.replace("if(data.composeCandidateEmail){","if(data.composeOfferLetter){const c=draft.candidates.find(c=>c.id===data.composeOfferLetter);if(c)window.JobmitraUnified?.openEmailStudio?.({...emailContextForCandidate(c,'offer_letter'),templateOverride:true});return}\n      if(data.composeCandidateEmail){");
 // Email remains a draft action at every supported pipeline stage, independent of editing gates.
 if(!source.includes('canEmail:canComposePipelineEmail'))throw Error('Pipeline Email visibility adapter missing.');
 // Only carry a recorded schedule for the candidate's current interview round.

@@ -76,3 +76,10 @@ print(json.dumps({'rows':rows,'logo':approved_logo()}))`;
  const result=JSON.parse(run.stdout);
  result.rows.forEach((row,index)=>{const draft=drafts[index];assert.equal(row.html.trim(),draft.html.replaceAll(result.logo,'cid:jobmitra-logo').trim());assert.equal(row.plain.trim(),draft.plain);assert.equal(row.subject.replace(/\s+/g,' '),draft.subject.replace(/\s+/g,' '));for(const [label,text] of instructions)assert.ok(row.plain.includes(label+': '+text));});
 });
+
+test('Offer Letter uses the actual approved renderer without joining-date or interview content',()=>{
+ const draft=render('offer_letter');assert.equal(draft.content.details.length,2,'Position and Company are not duplicated');
+ for(const text of ['OFFER LETTER','Congratulations on Your Selection','Please find your offer letter attached for review.','OFFER DETAILS','Synthetic Engineer','Synthetic Company','Please find the attached offer letter outlining the terms of your employment.'])assert.ok(draft.plain.includes(text),text);
+ for(const text of ['Interview Readiness Guidelines','Meeting Link','Confirmed joining date','Salary'])assert.ok(!draft.plain.includes(text),text);
+ assert.ok(draft.html.includes('Warm regards,'));
+});

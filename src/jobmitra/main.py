@@ -88,6 +88,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(CandidateJSONLimit)
     app.add_middleware(ResumeBodyLimit, max_bytes=config.resume_max_bytes)
     app.add_middleware(AtsBodyLimit, max_bytes=config.resume_max_bytes)
+    # Offer documents are transient request bytes, never public files or paths.
+    from jobmitra.modules.email_studio.offer_attachments import MAX_REQUEST
+
+    app.add_middleware(
+        AtsBodyLimit, max_bytes=MAX_REQUEST, prefix="/api/v12/gmail/", json_bytes=MAX_REQUEST
+    )
     app.mount(
         "/static/companies",
         CompanyAssets(directory=str(MODULE_DIR / "static")),

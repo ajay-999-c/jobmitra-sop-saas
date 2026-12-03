@@ -221,6 +221,7 @@ def test_test_mode_restriction_and_mode_specific_fingerprint(fixture_store, sett
             "review_digest",
             "acknowledge_recipient_risk",
             "communication",
+            "attachment",  # Absent in the pre-attachment durable claim format.
         },
     )
     assert (

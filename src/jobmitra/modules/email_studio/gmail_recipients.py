@@ -21,6 +21,7 @@ CANDIDATE_PRIVATE = frozenset(
         "not_selected",
         "selected",
         "offer_received",
+        "offer_letter",
         "joined",
     }
 )
@@ -115,6 +116,15 @@ def finalize(conn, settings, data):
 
     validate_communication(conn, data)
     ctx = snapshot(conn, settings, data.candidate_id, data.job_id)
+    from .offer_attachments import for_draft
+
+    attachment = for_draft(data)
+    if data.template_id == "offer_letter":
+        if not ctx["jd_candidate_id"]:
+            raise AtsError("Select the candidate's JD before preparing an offer letter.")
+        link = one(conn, "jd_candidates", ctx["jd_candidate_id"])
+        if link["stage_code"] != "SELECTED" or link["selection_outcome"] != "PENDING_JOINING":
+            raise AtsError("Offer Letter requires an unresolved company selection.", 409)
     if data.draft_context != ctx["draft_context"]:
         raise AtsError(
             "Candidate, selected JD or company contacts changed. Reload email context.", 409
@@ -224,6 +234,7 @@ def finalize(conn, settings, data):
             "communication": data.communication.model_dump(mode="json")
             if data.communication
             else None,
+            **({"attachment": attachment} if attachment else {}),
         }
     )
     return ctx, recipients, warnings, review

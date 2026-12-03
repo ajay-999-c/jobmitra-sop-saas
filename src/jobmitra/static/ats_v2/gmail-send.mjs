@@ -1,7 +1,7 @@
 // Optional adapter around the unchanged approved Email Studio document.
 import {uuid} from './crypto.mjs';
 import {createRecipientEditor,companyTemplates} from './email-recipients.mjs';
-export const candidateTemplates=new Set(['jobmitra_screening','screening_completed','screening_cleared','interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','joined','not_selected']);
+export const candidateTemplates=new Set(['jobmitra_screening','screening_completed','screening_cleared','interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','joined','not_selected']);
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function emailEntries(events,now=Date.now()){
  const entries=new Map();
@@ -12,7 +12,7 @@ export function emailEntries(events,now=Date.now()){
 }
 export function emailHistoryHTML(entries,candidateId){
  const rows=entries.filter(e=>String(e.candidate_id)===String(candidateId));if(!rows.length)return '';
- return '<section class="profile-v9-card"><h3>Email history</h3>'+rows.slice().reverse().map(e=>'<p><strong>'+escape(e.status)+' · '+(e.test_mode?'Test email':'Email')+'</strong><br>'+escape(e.subject)+'<br>'+escape(e.recipients?.map(r=>r.type+': '+(r.name?r.name+' <'+r.email+'>':r.email)).join(' · ')||'To: '+e.actual_recipient)+' · '+escape(e.sent_at||e.created_at)+(e.communication?'<br>Stage: '+escape(e.communication.selected_stage)+(e.communication.round_name?' · '+escape(e.communication.round_name):'')+' · '+escape(e.communication.intent):'')+'<br><small>Reference: '+escape(e.email_reference)+(e.gmail_message_id?' · Gmail: '+escape(e.gmail_message_id):'')+'</small></p>').join('')+'</section>';
+ return '<section class="profile-v9-card"><h3>Email history</h3>'+rows.slice().reverse().map(e=>'<p><strong>'+escape(e.status)+' · '+(e.test_mode?'Test email':'Email')+'</strong><br>'+escape(e.subject)+'<br>'+escape(e.recipients?.map(r=>r.type+': '+(r.name?r.name+' <'+r.email+'>':r.email)).join(' · ')||'To: '+e.actual_recipient)+' · '+escape(e.sent_at||e.created_at)+(e.communication?'<br>Stage: '+escape(e.communication.selected_stage)+(e.communication.round_name?' · '+escape(e.communication.round_name):'')+' · '+escape(e.communication.intent):'')+(e.attachment?'<br>Attachment: '+escape(e.attachment.filename)+' · '+escape(e.attachment.size)+' bytes · SHA-256 '+escape(e.attachment.sha256):'')+'<br><small>Reference: '+escape(e.email_reference)+(e.gmail_message_id?' · Gmail: '+escape(e.gmail_message_id):'')+'</small></p>').join('')+'</section>';
 }
 export async function gmailRequest(path,body,base='/api/v12/gmail/'){
  const response=await fetch(base+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:{'X-Jobmitra-UI':'1',...(body?{'Content-Type':'application/json','Idempotency-Key':body.reference}:{})},...(body?{body:JSON.stringify(body)}:{})});
@@ -24,9 +24,9 @@ export async function gmailRequest(path,body,base='/api/v12/gmail/'){
 export function recipientMatches(context,recipient){
  return !!(recipient?.allowed&&String(recipient.candidate_id)===String(context?.candidateId)&&recipient.candidate_name===context.candidateName&&recipient.intended_recipient===String(context.candidateEmail||'').trim().toLowerCase());
 }
-export function sendConfirmation(connection,recipient,subject,isResend=false,warnings=[],communication=null){
+export function sendConfirmation(connection,recipient,subject,isResend=false,warnings=[],communication=null,attachment=null){
  const rows=Array.isArray(recipient)?recipient:[{type:'TO',email:recipient.actual_recipient}];
- return (isResend?'Send another copy? This may duplicate an earlier accepted/unknown email.\n':connection.mode==='live'?'Send this reviewed email?\n':'Send this reviewed test email?\n')+rows.map(r=>(r.type==='TO'?'To':r.type==='CC'?'Cc':'Bcc')+': '+(r.name?r.name+' <'+r.email+'>':r.email)).join('\n')+'\nSubject: '+subject+(communication?'\nStage: '+(communication.round_name||communication.selected_stage)+' · '+communication.intent.replaceAll('_',' ').toLowerCase()+(communication.attendance_confirmed?'\nAttendance: confirmed':''):'')+(warnings.length?'\n\nConfirm recipient authorization and confidentiality:\n'+warnings.join('\n'):'');
+ return (isResend?'Send another copy? This may duplicate an earlier accepted/unknown email.\n':connection.mode==='live'?'Send this reviewed email?\n':'Send this reviewed test email?\n')+rows.map(r=>(r.type==='TO'?'To':r.type==='CC'?'Cc':'Bcc')+': '+(r.name?r.name+' <'+r.email+'>':r.email)).join('\n')+'\nSubject: '+subject+(attachment?'\nAttachment: '+attachment.filename+' · '+attachment.size+' bytes\nSHA-256: '+attachment.sha256:'')+(communication?'\nStage: '+(communication.round_name||communication.selected_stage)+' · '+communication.intent.replaceAll('_',' ').toLowerCase()+(communication.attendance_confirmed?'\nAttendance: confirmed':''):'')+(warnings.length?'\n\nConfirm recipient authorization and confidentiality:\n'+warnings.join('\n'):'');
 }
 export async function bindGmailSend(frame,context,{createEditor=createRecipientEditor}={}){
  const doc=frame.contentDocument,bar=doc.createElement('div'),state=doc.createElement('span'),button=doc.createElement('button'),result=doc.createElement('p'),resend=doc.createElement('button');
@@ -34,10 +34,10 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
  let connection,snapshot,editor,reference=uuid(),last=null,busy=false,pending=null,uncertain=false;
  const current=()=>frame.isConnected&&frame.contentDocument===doc;
  const supported=()=>candidateTemplates.has(doc.getElementById('candidateStatus').value)||companyTemplates.has(doc.getElementById('candidateStatus').value);
- const eligible=()=>supported()&&context?.candidateId&&(!context.candidates||context.candidates.length===1)&&snapshot&&editor&&!editor.error()&&!doc.defaultView.JobmitraEmailContextPending;
+ const eligible=()=>supported()&&context?.candidateId&&(!context.candidates||context.candidates.length===1)&&snapshot&&editor&&!editor.error()&&!doc.defaultView.JobmitraEmailContextPending&&!doc.defaultView.JobmitraOfferAttachmentError?.();
  const update=()=>{button.disabled=busy||!!last||uncertain||!connection?.enabled||!eligible();button.hidden=!supported();resend.disabled=busy||!connection?.enabled||!eligible();resend.style.display=!last||last.status==='Sending'||!eligible()?'none':'';};
  state.textContent='Checking Gmail connection…';update();
- doc.getElementById('candidateStatus').addEventListener('change',()=>{editor?.selectTemplate(doc.getElementById('candidateStatus').value);update();});doc.addEventListener('input',update);doc.addEventListener('change',update);doc.addEventListener('jobmitra-context-ready',update);
+ doc.getElementById('candidateStatus').addEventListener('change',()=>{editor?.selectTemplate(doc.getElementById('candidateStatus').value);update();});doc.addEventListener('input',update);doc.addEventListener('change',update);doc.addEventListener('jobmitra-context-ready',update);doc.addEventListener('jobmitra-attachment-change',update);
  // Recipients are part of draft preparation, including manual Copy Email.
  // Gmail availability must never hide editing controls or authorize a send.
  try{
@@ -58,17 +58,17 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
  const show=entry=>{last=entry;if(entry.reconnect_required){connection.enabled=false;state.textContent='Reconnect Required';}result.textContent=entry.status+' · '+(entry.test_mode?'Test email':'Email')+' · '+entry.email_reference+(entry.gmail_message_id?' · Gmail message '+entry.gmail_message_id:'')+(entry.failure_reason?' · '+entry.failure_reason:'');resend.hidden=entry.status==='Sending';update();window.dispatchEvent(new Event('jobmitra-email-history-update'));if(entry.status==='Accepted by Gmail')doc.defaultView.dispatchEvent(new Event('jobmitra-email-sent'));};
  const draft=isResend=>{
   const body=doc.getElementById('emailBody'),recipients=editor.get(),first=recipients.find(r=>r.type==='TO'),field=id=>doc.getElementById(id)?.value||'';
-  return {reference,candidate_id:Number(context.candidateId),job_id:context.jobId?Number(context.jobId):null,company_id:context.companyId||null,template_id:field('candidateStatus'),intended_recipient:first.email,actual_recipient:first.email,recipients,draft_context:snapshot.draft_context,context_fields:{candidate_name:field('candidateName'),job_title:field('jobPosition'),company_name:field('companyName'),location:field('jobLocation')},subject:field('emailSubject'),html:body.firstElementChild.outerHTML,plain:body.innerText,...(doc.defaultView.JobmitraInterviewPayload?.()?{communication:doc.defaultView.JobmitraInterviewPayload()}:{}),...(isResend?{resend_of:last.email_reference,confirm_resend:true}:{})};
+  return {reference,candidate_id:Number(context.candidateId),job_id:context.jobId?Number(context.jobId):null,company_id:context.companyId||null,template_id:field('candidateStatus'),intended_recipient:first.email,actual_recipient:first.email,recipients,draft_context:snapshot.draft_context,context_fields:{candidate_name:field('candidateName'),job_title:field('jobPosition'),company_name:field('companyName'),location:field('jobLocation')},...(doc.defaultView.JobmitraOfferAttachment?.()?{attachment:doc.defaultView.JobmitraOfferAttachment()}:{}),subject:field('emailSubject'),html:body.firstElementChild.outerHTML,plain:body.innerText,...(doc.defaultView.JobmitraInterviewPayload?.()?{communication:doc.defaultView.JobmitraInterviewPayload()}:{}),...(isResend?{resend_of:last.email_reference,confirm_resend:true}:{})};
  };
  async function submit(isResend=false){
   if(!current()||busy||!connection?.enabled||!eligible())return;
   if(!doc.defaultView.JobmitraEmailStudioCopyAllowed?.())return;
-  busy=true;editor.setLocked(true);update();result.textContent='Validating recipients and finalized content…';
+  busy=true;editor.setLocked(true);doc.defaultView.JobmitraOfferSetLocked?.(true);update();result.textContent='Validating recipients and finalized content…';
   let posting=false;
   try{
    const proposed=draft(isResend),review=await gmailRequest('review',proposed);
    if(!current()||JSON.stringify(proposed)!==JSON.stringify(draft(isResend)))throw Error('The draft changed during review. Review the updated draft before sending.');
-   if(!doc.defaultView.confirm(sendConfirmation(connection,review.recipients,proposed.subject,isResend,review.warnings,proposed.communication))){result.textContent='Nothing sent.';return;}
+   if(!doc.defaultView.confirm(sendConfirmation(connection,review.recipients,proposed.subject,isResend,review.warnings,proposed.communication,review.attachment))){result.textContent='Nothing sent.';return;}
    if(isResend){reference=uuid();proposed.reference=reference;}
    pending={...proposed,recipients:review.recipients,review_digest:review.review_digest,acknowledge_recipient_risk:true};
    posting=true;result.textContent='Sending…';show(await gmailRequest('send',pending));
@@ -79,7 +79,7 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
     if(!error.unconfirmed&&error.httpStatus>=400&&error.httpStatus<500)pending=null;else uncertain=true;
     try{const data=await gmailRequest('history/'+context.candidateId),entry=data.items.find(e=>e.email_reference===reference);if(entry)show(entry);}catch{}
    }
-  }finally{busy=false;editor.setLocked(false);update();}
+  }finally{busy=false;editor.setLocked(false);doc.defaultView.JobmitraOfferSetLocked?.(false);update();}
  }
  button.addEventListener('click',()=>submit());resend.addEventListener('click',()=>submit(true));update();
  if(connection?.enabled){const note=doc.querySelector('body > .note');if(note)note.textContent='Review every recipient, recipient type and the finalized preview. Explicit confirmation is required. Gmail acceptance does not confirm delivery.';const network=doc.querySelector('.header-right > span:first-child');if(network)network.textContent=connection.deployment==='windows_office'?'Office LAN shared access · individual identity unverified':'Local Mac development';const badge=doc.querySelector('.local-badge');if(badge)badge.lastChild.textContent=connection.mode==='live'?' Gmail live mode':' Gmail test mode';const help=frame.ownerDocument.querySelector('.studio-head small');if(help)help.textContent='Review recipients and confidentiality before sending';}

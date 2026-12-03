@@ -1,11 +1,12 @@
 // Integration only: approved documents own their templates, wording and rendering.
+import {installOfferLetterControls} from './offer-letter.mjs';
 import {bindGmailSend} from './gmail-send.mjs';
 import {contextualEmailDocument} from './email-context.mjs';
 import {installInterviewControls} from './interview-controls.mjs';
 import {pipelineEmailContext} from './pipeline-email.mjs';
 const sessions=new WeakMap(),frames=new Set(),pendingLoads=new WeakMap();
 let loadSerial=0;
-const fingerprint=doc=>JSON.stringify([...doc.querySelectorAll('input,select,textarea,[contenteditable="true"]')].map(e=>[e.id||e.name,e.type==='checkbox'||e.type==='radio'?e.checked:e.isContentEditable?e.innerHTML:e.value]));
+const fingerprint=doc=>JSON.stringify([...doc.querySelectorAll('input,select,textarea,[contenteditable="true"]')].map(e=>[e.id||e.name,e.type==='file'?e.dataset.attachmentHash||e.value:e.type==='checkbox'||e.type==='radio'?e.checked:e.isContentEditable?e.innerHTML:e.value]));
 export const hasEmailChanges=frame=>{const s=sessions.get(frame);return !!(s&&frame.contentDocument&&fingerprint(frame.contentDocument)!==s.baseline);};
 export function allowEmailReplacement(frame,key){
  const s=sessions.get(frame);
@@ -34,7 +35,7 @@ function bindCopy(doc,ids,subjectId){
   const body=doc.getElementById('emailBody'),subject=doc.getElementById(subjectId),isSubject=id.toLowerCase().includes('subject');
   const text=isSubject?(subject.value??subject.textContent):body.innerText;
   const ok=await copyEmailContent(doc,isSubject?null:body.firstElementChild?.outerHTML,text);
-  notice(doc,ok?(isSubject?'Subject copied.':'Formatted email copied. Review the recipient and manually attach any required document before sending.'):'Automatic copy unavailable. Select the preview and copy it manually.');
+  notice(doc,ok?(isSubject?'Subject copied.':doc.getElementById('candidateStatus')?.value==='offer_letter'?'Formatted email copied. The offer attachment was NOT copied; attach it manually before sending.':'Formatted email copied. Review the recipient and manually attach any required document before sending.'):'Automatic copy unavailable. Select the preview and copy it manually.');
  },true);}
 }
 async function load(frame,html){
@@ -50,10 +51,11 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  const corrected=contextualEmailDocument(html).replace('window.JobmitraEmailStudio=Object.freeze', 'window.JobmitraEmailStudioCopyAllowed=validate;window.JobmitraEmailStudio=Object.freeze');
  const doc=await load(frame,corrected);if(!doc||frame.contentDocument!==doc)return false;
  const win=frame.contentWindow;context=context?{...context}:null;
+ const offer=installOfferLetterControls(doc,context);
  if(context){doc.getElementById('roundName').value=context.roundName||'';win.JobmitraEmailStudio.setContext(context);}
  const sample=doc.getElementById('sampleBtn');sample.hidden=!context;
  if(context){sample.textContent='Reload candidate details';sample.addEventListener('click',event=>{event.stopImmediatePropagation();if(hasEmailChanges(frame)&&!window.confirm('Replace unsaved edits with the candidate details?'))return;win.JobmitraEmailStudio.setContext(context);remember(frame,key);},true);}
- installInterviewControls(doc,context);
+ installInterviewControls(doc,context);offer.refresh();
  let contextEpoch=0;
  doc.getElementById('candidateStatus').addEventListener('change',async()=>{
   if(!context?.jobId)return;

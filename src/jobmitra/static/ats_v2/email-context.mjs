@@ -1,3 +1,4 @@
+import {offerLetterContent} from './offer-letter.mjs';
 import {interviewContent} from './interview-email.mjs';
 // Correct contextual fields/wording inside the immutable approved composer.
 // The document's HTML/CSS, centered tables, logo and MIME adapter stay unchanged.
@@ -6,7 +7,7 @@ export function contextualEmailDocument(html){
  replace('const get = (id) => $(id).value.trim();',"const get = (id) => $(id)?.value?.trim()||'';");
  replace("let isDemo = false;",`let isDemo = false;
  let integratedContext={};
- const companyTemplates=new Set(['interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','joined']);
+ const companyTemplates=new Set(['interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','joined']);
  const discloseCompany=s=>companyTemplates.has(s);
  const completedCustom=()=>get('candidateStatus')==='custom_round'&&integratedContext.roundCompleted===true;
  const companyRecipient=()=>window.JobmitraDraftRecipients?.().find(r=>r.type==='TO')?.name||companyContactOptions.find(c=>c.email.toLowerCase()===get('recipientEmail').toLowerCase())?.name||(integratedContext.companyEmail?.toLowerCase()===get('recipientEmail').toLowerCase()?integratedContext.companyContactName:'')||'Hiring Team';`);
@@ -51,6 +52,8 @@ export function contextualEmailDocument(html){
  replace("title:'Your screening with Jobmitra',sub:'A step towards exploring your next opportunity.'", "title:'Your Jobmitra Screening Invitation',sub:'Please review the screening details and share your availability.'");
  replace("body:'Our team is reviewing the information discussed. No decision regarding progression has been communicated at this stage.'", "body:'Our team is reviewing the information discussed. No decision regarding progression has been communicated at this stage. If your availability or contact details have changed, please let us know so we can keep your profile up to date.'");
  replace("body:'We are glad to have supported you through the recruitment process. We hope your new role brings meaningful opportunities, learning and growth.'", "body:'We are glad to have supported you through the recruitment process. We hope your new role brings meaningful opportunities, learning and growth. Please follow the hiring company’s onboarding instructions and contact its HR team for employment-related queries.'");
+ replace("case 'selected':", `case 'offer_letter': content=(${offerLetterContent.toString()})(data,{get,escapeHtml});break;\n        case 'selected':`);
+ replace("if(get('companyName'))content.details=","if(status!=='offer_letter'&&get('companyName'))content.details=");
  // Same validator is used by Copy and Gmail Send; no separate rendered body.
  replace('    function validate() {','    function originalValidate() {');
  replace('    function originalValidate() {',`    function validate(){
