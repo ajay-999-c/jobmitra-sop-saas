@@ -53,8 +53,7 @@ def destinations(conn, job, link):
                 "round_id": round_id,
                 "key": "ROUND:" + round_id if code == "ROUND" else code,
                 "label": jobs.stage_label(probe, flow["rounds"]),
-                "requires_selection_date": code in {"SELECTED", "JOINED"}
-                and link["stage_code"] != "SELECTED",
+                "requires_selection_date": False,
                 "requires_joining": code == "JOINED",
             }
         )
@@ -112,13 +111,11 @@ def _move(engine, job_id, link_id, data, role):
             )
         path = path[: index + 1]
         target = path[-1]
-        if target["requires_selection_date"] and data.selected_on is None:
-            raise AtsError("Enter the actual company selection date.")
-        if target["requires_joining"] and (
-            data.joined_on is None or not data.confirmation_evidence
+        if target["requires_joining"] and not data.confirmation_evidence:
+            raise AtsError("Enter actual joining confirmation details.")
+        if data.selected_on and (
+            target["stage_code"] not in {"SELECTED", "JOINED"} or link["stage_code"] == "SELECTED"
         ):
-            raise AtsError("Enter the actual joining date and joining confirmation details.")
-        if data.selected_on and not target["requires_selection_date"]:
             raise AtsError("An existing selection date cannot be changed by stage movement.")
         if (data.joined_on or data.confirmation_evidence) and not target["requires_joining"]:
             raise AtsError("Joining details apply only when confirming actual joining.")

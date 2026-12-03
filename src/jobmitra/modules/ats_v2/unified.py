@@ -23,7 +23,7 @@ class Action(BaseModel):
     action: Literal["SELECT", "JOIN", "NOT_JOINED", "CANCEL", "REACTIVATE"]
     idempotency_key: UUID
     actor_name: str = Field(min_length=1, max_length=120)
-    effective_on: date
+    effective_on: date | None = None
     reason: str = Field(default="", max_length=5000)
     confirmation_evidence: str = Field(default="", max_length=5000)
     expected_stage: str | None = None
@@ -31,8 +31,10 @@ class Action(BaseModel):
 
     @model_validator(mode="after")
     def facts(self):
-        if self.effective_on > office_today():
+        if self.effective_on and self.effective_on > office_today():
             raise ValueError("A recorded outcome cannot be in the future")
+        if self.action not in {"SELECT", "JOIN"} and self.effective_on is None:
+            raise ValueError("An effective date is required for this outcome")
         if self.action in {"NOT_JOINED", "CANCEL", "REACTIVATE"} and not self.reason:
             raise ValueError("A reason is required")
         if self.action == "JOIN" and not self.confirmation_evidence:
@@ -373,7 +375,7 @@ def outcome(engine, job_id, link_id, data: Action, role):
             "action_actor_name": data.actor_name,
             "action_actor_role": role,
         }
-        effective = data.effective_on.isoformat()
+        effective = (data.effective_on or office_today()).isoformat()
         if data.action == "SELECT":
             if job["status"] != "ACTIVE" or next_stage(link, workflow(conn, job_id)) != (
                 "SELECTED",
