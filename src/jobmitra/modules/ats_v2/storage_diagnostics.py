@@ -15,7 +15,7 @@ LOGGER = logging.getLogger("uvicorn.error")
 
 
 def begin(request, route):
-    if "/proposals" in route:
+    if "/proposals" in route or "/mou" in route:
         family, field = "proposal", "unified_v12_proposal_storage_root"
     elif "/resumes" in route or "/parsed-" in route:
         family, field = "resume", "ats_v2_resume_storage_root"

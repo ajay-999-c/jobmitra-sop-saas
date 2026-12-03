@@ -9,7 +9,7 @@ import json
 from datetime import UTC, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from sqlalchemy import text
 
 from jobmitra.modules.ats_v2.common import AtsError, one, utc_now
@@ -36,6 +36,7 @@ TEMPLATES = frozenset(
         "selected",
         "offer_received",
         "offer_letter",
+        "mou",
         "joined",
         "not_selected",
         "candidate_submission",
@@ -70,6 +71,8 @@ class SendInput(BaseModel):
     acknowledge_recipient_risk: bool = False
     context_fields: dict[str, str] = Field(default_factory=dict, max_length=8)
     attachment: OfferAttachment | None = None
+    mou_document_id: UUID | None = None
+    _mou_attachment: OfferAttachment | None = PrivateAttr(default=None)
 
     @field_validator("subject")
     @classmethod
@@ -181,8 +184,9 @@ def recipient_context(conn, settings, candidate_id):
 
 
 def _context(conn, settings, data):
-    if data.template_id == "offer_letter":
-        raise AtsError("Offer Letter requires explicit recipient and attachment review.")
+    if data.template_id in {"offer_letter", "mou"}:
+        name = "MoU" if data.template_id == "mou" else "Offer Letter"
+        raise AtsError(name + " requires explicit recipient and attachment review.")
     if data.template_id not in TEMPLATES:
         raise AtsError("This template remains a manual/copy email workflow.")
     if data.template_id in delivery.COMPANY_TEMPLATES:
@@ -235,7 +239,7 @@ def review(engine, settings, data):
         "recipients": recipients,
         "warnings": warnings,
         "review_digest": digest,
-        **({"attachment": for_draft(data)} if data.attachment else {}),
+        **({"attachment": for_draft(data)} if data.attachment or data.mou_document_id else {}),
     }
 
 
@@ -280,6 +284,21 @@ def dispatch(engine, settings, data):
                 return public(child)
         elif previous:
             return public(previous)
+        if data.template_id == "mou" and not data.resend_of:
+            # Editing the subject/body or allocating a fresh request key must not
+            # resend the same immutable contract after acceptance/unknown outcome.
+            prior_document = next(
+                (
+                    e
+                    for e in reversed(entries)
+                    if e["candidate_id"] == data.candidate_id
+                    and e["job_id"] == data.job_id
+                    and e.get("attachment", {}).get("document_id") == str(data.mou_document_id)
+                ),
+                None,
+            )
+            if prior_document:
+                return public(prior_document)
         finalized = None
         if data.recipients is not None:
             if data.template_id not in TEMPLATES:
@@ -332,7 +351,7 @@ def dispatch(engine, settings, data):
                 if data.communication
                 else None,
             )
-        if data.attachment is not None:
+        if data.attachment is not None or data.mou_document_id is not None:
             entry["attachment"] = for_draft(data)
         _append(conn, ATTEMPT, entry)
     # The claim is committed even if the process dies or the client disconnects.

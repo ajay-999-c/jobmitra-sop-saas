@@ -1,7 +1,7 @@
 // Optional adapter around the unchanged approved Email Studio document.
 import {uuid} from './crypto.mjs';
 import {createRecipientEditor,companyTemplates} from './email-recipients.mjs';
-export const candidateTemplates=new Set(['jobmitra_screening','screening_completed','screening_cleared','interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','joined','not_selected']);
+export const candidateTemplates=new Set(['jobmitra_screening','screening_completed','screening_cleared','interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','mou','joined','not_selected']);
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function emailEntries(events,now=Date.now()){
  const entries=new Map();
@@ -34,7 +34,7 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
  let connection,snapshot,editor,reference=uuid(),last=null,busy=false,pending=null,uncertain=false;
  const current=()=>frame.isConnected&&frame.contentDocument===doc;
  const supported=()=>candidateTemplates.has(doc.getElementById('candidateStatus').value)||companyTemplates.has(doc.getElementById('candidateStatus').value);
- const eligible=()=>supported()&&context?.candidateId&&(!context.candidates||context.candidates.length===1)&&snapshot&&editor&&!editor.error()&&!doc.defaultView.JobmitraEmailContextPending&&!doc.defaultView.JobmitraOfferAttachmentError?.();
+ const eligible=()=>supported()&&context?.candidateId&&(!context.candidates||context.candidates.length===1)&&snapshot&&editor&&!editor.error()&&!doc.defaultView.JobmitraEmailContextPending&&!doc.defaultView.JobmitraOfferAttachmentError?.()&&!doc.defaultView.JobmitraMouError?.();
  const update=()=>{button.disabled=busy||!!last||uncertain||!connection?.enabled||!eligible();button.hidden=!supported();resend.disabled=busy||!connection?.enabled||!eligible();resend.style.display=!last||last.status==='Sending'||!eligible()?'none':'';};
  state.textContent='Checking Gmail connection…';update();
  doc.getElementById('candidateStatus').addEventListener('change',()=>{editor?.selectTemplate(doc.getElementById('candidateStatus').value);update();});doc.addEventListener('input',update);doc.addEventListener('change',update);doc.addEventListener('jobmitra-context-ready',update);doc.addEventListener('jobmitra-attachment-change',update);
@@ -58,7 +58,7 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
  const show=entry=>{last=entry;if(entry.reconnect_required){connection.enabled=false;state.textContent='Reconnect Required';}result.textContent=entry.status+' · '+(entry.test_mode?'Test email':'Email')+' · '+entry.email_reference+(entry.gmail_message_id?' · Gmail message '+entry.gmail_message_id:'')+(entry.failure_reason?' · '+entry.failure_reason:'');resend.hidden=entry.status==='Sending';update();window.dispatchEvent(new Event('jobmitra-email-history-update'));if(entry.status==='Accepted by Gmail')doc.defaultView.dispatchEvent(new Event('jobmitra-email-sent'));};
  const draft=isResend=>{
   const body=doc.getElementById('emailBody'),recipients=editor.get(),first=recipients.find(r=>r.type==='TO'),field=id=>doc.getElementById(id)?.value||'';
-  return {reference,candidate_id:Number(context.candidateId),job_id:context.jobId?Number(context.jobId):null,company_id:context.companyId||null,template_id:field('candidateStatus'),intended_recipient:first.email,actual_recipient:first.email,recipients,draft_context:snapshot.draft_context,context_fields:{candidate_name:field('candidateName'),job_title:field('jobPosition'),company_name:field('companyName'),location:field('jobLocation')},...(doc.defaultView.JobmitraOfferAttachment?.()?{attachment:doc.defaultView.JobmitraOfferAttachment()}:{}),subject:field('emailSubject'),html:body.firstElementChild.outerHTML,plain:body.innerText,...(doc.defaultView.JobmitraInterviewPayload?.()?{communication:doc.defaultView.JobmitraInterviewPayload()}:{}),...(isResend?{resend_of:last.email_reference,confirm_resend:true}:{})};
+  return {reference,candidate_id:Number(context.candidateId),job_id:context.jobId?Number(context.jobId):null,company_id:context.companyId||null,template_id:field('candidateStatus'),intended_recipient:first.email,actual_recipient:first.email,recipients,draft_context:snapshot.draft_context,context_fields:{candidate_name:field('candidateName'),job_title:field('jobPosition'),company_name:field('companyName'),location:field('jobLocation')},...(doc.defaultView.JobmitraOfferAttachment?.()?{attachment:doc.defaultView.JobmitraOfferAttachment()}:{}),...(doc.defaultView.JobmitraMouDocument?.()?{mou_document_id:doc.defaultView.JobmitraMouDocument()}:{}),subject:field('emailSubject'),html:body.firstElementChild.outerHTML,plain:body.innerText,...(doc.defaultView.JobmitraInterviewPayload?.()?{communication:doc.defaultView.JobmitraInterviewPayload()}:{}),...(isResend?{resend_of:last.email_reference,confirm_resend:true}:{})};
  };
  async function submit(isResend=false){
   if(!current()||busy||!connection?.enabled||!eligible())return;

@@ -1,5 +1,6 @@
 // Rebuild the approved presentation without writing to its immutable source.
 // Usage: npm ci --ignore-scripts && npm run build:v12 (or npm run check:v12)
+import './build_mou.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {cleanJDStyles,cleanJDMarkup} from './v12-clean-jd.mjs';

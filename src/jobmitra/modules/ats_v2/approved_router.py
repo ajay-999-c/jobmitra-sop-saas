@@ -27,6 +27,7 @@ from .candidate_schemas import SearchParams
 from .common import AtsError, event_record, one
 from .database import insert_result, transaction
 from .jd_dashboard import Filters as JDDashboardFilters
+from .mou_router import router as mou_router
 from .parsed_router import router as parsed_router
 from .profile_router import router as profile_router
 from .proposal_router import router as proposal_pdf_router
@@ -37,6 +38,7 @@ from .unified_router import Store
 
 router = APIRouter(prefix="/approved", route_class=AtsRoute)
 router.include_router(proposal_pdf_router)
+router.include_router(mou_router)
 router.include_router(profile_router)
 router.include_router(parsed_router)
 

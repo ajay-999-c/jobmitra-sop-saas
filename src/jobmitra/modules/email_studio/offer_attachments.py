@@ -88,6 +88,13 @@ class OfferAttachment(BaseModel):
 
 def for_draft(data):
     attachment = getattr(data, "attachment", None)
+    if getattr(data, "template_id", None) == "mou":
+        resolved = getattr(data, "_mou_attachment", None)
+        if attachment is not None or not getattr(data, "mou_document_id", None) or resolved is None:
+            raise AtsError("Choose a generated MoU and review its canonical recipient first.")
+        return {**resolved.metadata(), "document_id": str(data.mou_document_id)}
+    if getattr(data, "mou_document_id", None) is not None:
+        raise AtsError("Generated MoU attachments apply only to the MoU template.")
     if getattr(data, "template_id", None) == "offer_letter":
         if attachment is None:
             raise AtsError("Attach a valid offer letter before sending this template.")

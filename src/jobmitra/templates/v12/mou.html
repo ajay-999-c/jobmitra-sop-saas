@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jobmitra | Contractual MoU Template</title>
+<link rel="stylesheet" href="/static/ats-v2/mou-workspace.css">
+</head>
+<body data-job-id="{{ job_id }}" data-candidate-id="{{ candidate_id }}">
+<header><div><h1>Generate Contractual MoU</h1><p class="sub">e-Friend Technologies · Candidate-only document</p></div><div class="brand"><span>Job</span>mitra<span>.com</span></div></header>
+<main class="layout">
+<section class="panel form-panel" aria-label="MoU inputs">
+<p class="notice"><strong>Reference values are prefilled.</strong> Replace or verify every editable employment field before issuing the MoU. These are not approved terms for a new candidate.</p>
+<form id="mou-form" autocomplete="off">
+<div class="section"><h2>Document details</h2><div class="grid">
+<div class="wide"><label for="candidate_name">Candidate name *</label><input id="candidate_name" name="candidate_name" required maxlength="120" placeholder="Enter full name"></div>
+<div class="wide"><label for="mou_date">MoU date *</label><input id="mou_date" name="mou_date" type="date" required></div>
+</div></div>
+<div class="section"><h2>Employment details</h2><div class="grid">
+<div class="wide"><label for="position">Position *</label><input id="position" name="position" required maxlength="120" value="QA Engineer"></div>
+<div class="wide"><label for="client_name">Client assignment *</label><input id="client_name" name="client_name" required maxlength="180" value="Infomatrix Inc. Technologies"></div>
+<div class="wide"><label for="employment_type">Employment type <span class="fixed-note">Fixed</span></label><input id="employment_type" value="Contract" readonly aria-readonly="true"></div>
+<div><label for="proposed_joining_date">Joining date (on or before) *</label><input id="proposed_joining_date" name="proposed_joining_date" type="date" required value="2026-12-07"></div>
+<div><label for="contract_duration_months">Contract duration (months) *</label><input id="contract_duration_months" name="contract_duration_months" type="number" min="1" max="120" step="1" required value="6"></div>
+<div class="wide"><label for="monthly_ctc_amount">Monthly CTC (₹) *</label><input id="monthly_ctc_amount" name="monthly_ctc_amount" type="number" min="1" max="999999999" step="1" required value="100000"><p class="help" id="ctc-words"></p></div>
+<div class="wide"><label for="work_schedule">Work Schedule *</label><textarea id="work_schedule" name="work_schedule" required maxlength="240" rows="3" placeholder="e.g. US shift · 5 days a week · 9 hours/day, including a 1-hour break" aria-describedby="schedule-example">US shift · 5 days a week · 9 hours/day, including a 1-hour break</textarea><p class="help" id="schedule-example">Example: US shift · 5 days a week · 9 hours/day, including a 1-hour break. Edit the complete schedule as applicable.</p></div>
+<div class="wide"><label for="probation_period">Probation Period (days) *</label><input id="probation_period" name="probation_period" type="text" required maxlength="25" value="15–30" placeholder="e.g. 15–30 or 30" aria-describedby="probation-example"><p class="help" id="probation-example">Example: 15–30 or 30. The day unit is added automatically.</p></div>
+</div></div>
+<div class="section"><h2>Authorized signatory</h2><div class="fixed"><strong>Vishal Agraval</strong><span>· e-Friend Technologies</span></div><label for="signatory_designation">Designation *</label><input id="signatory_designation" name="signatory_designation" maxlength="100" required placeholder="Enter approved designation"></div>
+<label class="confirm"><input id="reviewed" type="checkbox" required> <span>I have reviewed all fields and confirmed the employment terms for this candidate.</span></label>
+<label class="confirm"><input id="authorized" type="checkbox" required><span>I confirm this candidate is authorized for contractual employment with e-Friend Technologies.</span></label>
+<div class="actions"><button type="button" id="preview-pdf">Preview PDF</button><button type="button" id="download-pdf">Download PDF</button><button type="submit" class="primary" id="attach-email">Generate &amp; Attach to Email</button></div>
+<p id="status" class="status" role="status" aria-live="polite"></p>
+</form>
+</section>
+<section class="panel preview-panel"><div class="preview-bar"><h2>Document preview</h2><div class="preview-meta">Live preview · A4 PDF template<br>Draft until reviewed</div></div><div class="preview-wrap"><iframe id="preview" sandbox="allow-same-origin" title="MoU document preview"></iframe></div><p class="footnote">Preview is an unsaved draft. Final PDF versions are preserved; nothing is sent until confirmed in Email Studio.</p></section>
+</main><section class="panel history-panel"><h2>MoU History</h2><div id="mou-history"></div></section>
+
+<script type="module" src="/static/ats-v2/mou-workspace.mjs"></script></body></html>

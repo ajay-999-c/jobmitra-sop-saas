@@ -22,6 +22,7 @@ CANDIDATE_PRIVATE = frozenset(
         "selected",
         "offer_received",
         "offer_letter",
+        "mou",
         "joined",
     }
 )
@@ -118,6 +119,39 @@ def finalize(conn, settings, data):
     ctx = snapshot(conn, settings, data.candidate_id, data.job_id)
     from .offer_attachments import for_draft
 
+    if data.template_id == "mou":
+        import base64
+
+        from jobmitra.modules.ats_v2 import mou_documents
+
+        from .offer_attachments import OfferAttachment
+
+        if not data.job_id or not data.mou_document_id or data.attachment:
+            raise AtsError("Choose a generated candidate MoU before preparing this email.")
+        mou_documents.facts(conn, data.job_id, data.candidate_id, selected=True)
+        row, blob = mou_documents.read(
+            conn,
+            mou_documents.ready(settings),
+            data.job_id,
+            data.candidate_id,
+            data.mou_document_id,
+        )
+        if not row.get("authorized_contract") or row.get("employer") != "e-Friend Technologies":
+            raise AtsError("The MoU has no authorized e-Friend Technologies contract.", 409)
+        if len(data.recipients or []) != 1 or (
+            data.recipients[0].type != "TO"
+            or data.recipients[0].source != "candidate"
+            or data.recipients[0].email != gmail.address(ctx["candidate_email"])
+        ):
+            raise AtsError(
+                "MoU must be sent exclusively to the selected candidate's registered email."
+            )
+        data._mou_attachment = OfferAttachment(
+            candidate_id=data.candidate_id,
+            job_id=data.job_id,
+            filename=row["filename"],
+            file_base64=base64.b64encode(blob).decode("ascii"),
+        )
     attachment = for_draft(data)
     if data.template_id == "offer_letter":
         if not ctx["jd_candidate_id"]:

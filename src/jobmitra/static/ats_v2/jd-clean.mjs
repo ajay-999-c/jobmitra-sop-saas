@@ -1,3 +1,4 @@
+import {mouStatusHTML,openMouWorkspace} from './mou.mjs';
 import {formatExperienceYears} from './candidate-format.mjs';
 import {searchRequest} from './search-request.mjs';
 import {installDirectMovement} from './direct-movement.mjs';
@@ -65,6 +66,7 @@ export function createPoolAttacher(native){
 
 export function installCleanJD(native,options){
  installDirectMovement(native,options);
+ window.addEventListener('jobmitra-mou-update',event=>void native.run(async()=>{await native.refreshJD(event.detail.jobId,{force:true});options.renderCandidates?.();}));
  const root=options.root,states=new Map(),attach=createPoolAttacher(native),busy=new Set();
  const $=id=>root.getElementById(id),context=()=>options.context();
  const state=()=>{const id=String(context().job.id);if(!states.has(id))states.set(id,{mode:'find',filter:'reached',query:'',draftQuery:'',page:1,result:null,loaded:null,snapshot:null,loading:false,debouncing:false,request:searchRequest(),error:''});return states.get(id);};
@@ -93,7 +95,7 @@ export function installCleanJD(native,options){
   const ctx=context(),key=ctx.stageOf(c),next=ctx.next(c),canAct=!ctx.disabled&&!closed.has(key)&&key!=='JOINED'&&key===ctx.stage;
   const email=ctx.canEmail(key)&&!(['NOT_JOINED','SELECTION_CANCELLED'].includes(key)&&['SELECTED','JOINED'].includes(ctx.stage));
   const menu=`<details class="jd-row-more"><summary role="button" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(c.name)}" title="More actions">⋯</summary><div class="jd-row-menu" role="menu"><button type="button" role="menuitem" data-clean-profile="${c.id}">Profile</button>${!ctx.disabled?`<button type="button" role="menuitem" data-feedback-candidate="${c.id}">Feedback</button>${canAct&&key.startsWith('ROUND:')?`<button type="button" role="menuitem" data-schedule-interview="${c.id}">Schedule Interview</button>`:''}`:''}${canAct&&key==='CONTACT'?`<button type="button" role="menuitem" data-remove-attachment="${c.id}">Remove from JD</button>`:''}${['SELECTED','JOINED'].includes(key)?'<button type="button" role="menuitem" data-goto-view="placement">Placement &amp; Billing</button>':''}</div></details>`;
-  return `<div class="rowactions">${email?`<button class="btn small" data-compose-candidate-email="${c.id}">Email</button>`:''}${key==='SELECTED'&&canAct?`<button class="btn small" data-compose-offer-letter="${c.id}">Offer Letter</button><button class="btn primary" data-confirm-joined="${c.id}">Confirm joining</button><button class="btn small" data-mark-not-selected="${c.id}">Close selection</button>`:''}${canAct&&next?`<button class="btn primary" data-move-next="${c.id}" title="Next: ${esc(options.stageName(next))}">Next Stage →</button>`:''}${canAct?`<button class="btn small" data-direct-stage="${c.id}">Move to Stage</button>`:''}${canAct&&key!=='SELECTED'?`<button class="btn small reject-visible" data-mark-not-selected="${c.id}">Not Selected</button>`:''}${menu}</div>`;
+  return `<div class="rowactions">${email?`<button class="btn small" data-compose-candidate-email="${c.id}">Email</button>`:''}${key==='SELECTED'&&canAct?`<button class="btn small" data-compose-offer-letter="${c.id}">Offer Letter</button><button class="btn small" data-generate-mou="${c.id}">Generate MoU</button><button class="btn primary" data-confirm-joined="${c.id}">Confirm joining</button><button class="btn small" data-mark-not-selected="${c.id}">Close selection</button>`:''}${canAct&&next?`<button class="btn primary" data-move-next="${c.id}" title="Next: ${esc(options.stageName(next))}">Next Stage →</button>`:''}${canAct?`<button class="btn small" data-direct-stage="${c.id}">Move to Stage</button>`:''}${canAct&&key!=='SELECTED'?`<button class="btn small reject-visible" data-mark-not-selected="${c.id}">Not Selected</button>`:''}${menu}</div>`;
  }
  function tableMembers(items){
   const ctx=context();
@@ -102,7 +104,7 @@ export function installCleanJD(native,options){
    const feedback=feedbackAtStage(c,ctx.stage,options.stageName(ctx.stage))[0],person=native.people.find(p=>p.id===c.id),presentation=stagePresentation(ctx,c),status=presentation.tone;
    const decisionText=presentation.label;
    const rejection=key==='NOT_SELECTED'&&c.rejection?'Not Selected at '+(c.rejection.stageKey==='ROUND'?c.rejection.stageName:options.stageName(c.rejection.stageKey))+' · '+c.rejection.at:'';
-   return `<tr><td><div class="person"><button type="button" class="profile-name" data-clean-profile="${c.id}">${esc(c.name)}</button><small>${esc(person?.title||'')}</small></div></td><td data-label="Current status"><span class="row-status ${status}">${esc(decisionText)}<small>Current: ${esc(ctx.label(c))}</small></span>${canAct&&next?`<small class="next-destination">Next: ${esc(options.stageName(next))}</small>`:''}</td><td data-label="Latest feedback"><span>${esc(feedback?.feedback||'No feedback recorded at this stage')}</span>${rejection?`<small class="next-destination">Rejection: ${esc(rejection)}</small>`:''}</td><td>${memberActions(c)}</td></tr>`;
+   return `<tr><td><div class="person"><button type="button" class="profile-name" data-clean-profile="${c.id}">${esc(c.name)}</button><small>${esc(person?.title||'')}</small></div></td><td data-label="Current status"><span class="row-status ${status}">${esc(decisionText)}<small>Current: ${esc(ctx.label(c))}</small></span>${key==='SELECTED'||mouStatusHTML(native.snapshot.events,ctx.job.id,c.id).includes('View MoU')?mouStatusHTML(native.snapshot.events,ctx.job.id,c.id):''}${canAct&&next?`<small class="next-destination">Next: ${esc(options.stageName(next))}</small>`:''}</td><td data-label="Latest feedback"><span>${esc(feedback?.feedback||'No feedback recorded at this stage')}</span>${rejection?`<small class="next-destination">Rejection: ${esc(rejection)}</small>`:''}</td><td>${memberActions(c)}</td></tr>`;
   }).join('');
  }
  function panel(host){
@@ -135,6 +137,7 @@ export function installCleanJD(native,options){
  root.addEventListener('change',event=>{if(event.target.id==='cleanStageFilter'){state().filter=event.target.value;render();}});
  root.addEventListener('click',event=>{
   const button=event.target.closest('button');if(!button||button.disabled)return;const d=button.dataset,s=state();
+  if(d.generateMou){const ctx=context(),c=ctx.job.candidates.find(c=>String(c.id)===d.generateMou);void native.run(()=>openMouWorkspace(native,ctx.job,c,button),options.toast);return;}
   if(button.id==='registerPipelineCandidate'){
    const ctx=context(),position=window.scrollY;
    const job={id:String(ctx.job.id),title:ctx.job.title,company:ctx.job.company,stage:ctx.stage};

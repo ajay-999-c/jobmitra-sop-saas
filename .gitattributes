@@ -13,3 +13,10 @@ scripts/build_approved_v12.mjs text eol=lf
 scripts/v12-adapters/*.js text eol=lf
 src/jobmitra/static/ats_v2/approved.mjs text eol=lf
 src/jobmitra/templates/v12/approved.html text eol=lf
+# Preserve supplied contractual reference bytes and deterministic generated copies.
+Jobmitra_MoU_Fillable_Template.html -text
+Jobmitra_MoU_PDF_Template.html -text
+src/jobmitra/templates/v12/mou-document.html -text
+src/jobmitra/templates/v12/mou.html text eol=lf
+src/jobmitra/static/ats_v2/mou-workspace.css text eol=lf
+scripts/build_mou.mjs text eol=lf

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Memorandum of Understanding (MoU)</title>
+<!--
+  Jobmitra / e-Friend Technologies contractual employment MoU.
+  Server-side Jinja2: render with autoescape=True and StrictUndefined.
+  Fixed issuer: e-Friend Technologies, with its approved corporate address.
+  Fixed signatory name: Vishal Agraval. Designation is a required editable value.
+  Employment type is fixed to Contract. No candidate data is embedded here.
+  Dynamic fields: mou_date, candidate_name, position, client_name,
+    proposed_joining_date, contract_duration_months, monthly_ctc_amount,
+    monthly_ctc_words, work_schedule, probation_period, signatory_designation.
+  Form behaviour: every Employment Details value except the literal Contract
+  is manually editable; do not lock or automatically confirm any of these values.
+  Reference defaults (editable, not confirmed terms): position=QA Engineer;
+  client_name=Infomatrix Inc. Technologies; proposed_joining_date=2026-12-07;
+  contract_duration_months=6; monthly_ctc_amount=100000 INR;
+  work_schedule=US shift · 5 days a week · 9 hours/day, including a 1-hour break;
+  probation input=15–30 (days). The date is an example from the supplied MoU, not a
+  confirmed joining date for a new candidate. Candidate name and signatory
+  designation must be supplied; default MoU date may be today's office date.
+  Treat reference defaults as unconfirmed until the employee explicitly reviews them.
+  All fields require server-side validation and employee review. Do not infer
+  confirmed compensation or terms from candidate expectations or JD budgets.
+  Numeric values and words must derive from the same canonical inputs.
+  Dates use DD Month YYYY; monthly_ctc_amount excludes the currency prefix;
+  monthly_ctc_words includes Rupees.
+  Work schedule is one required text field (trimmed, up to 240 characters),
+  used unchanged in the table and clause 1; preserve the approved schedule terms.
+  Probation is one required days-based input, accepting a whole number or an
+  ordered range from 0 to 365 (for example 30 or 15–30). Validate and normalize
+  the input before rendering probation_period as a complete display string,
+  e.g. "30 days", "15–30 days", or "1 day". Do not append another unit.
+  Both fields must be confirmed by the employee; do not invent schedule details.
+  Proposed joining is distinct from confirmed actual joining.
+  Preserve the seven contractual clauses; changes require separate approval.
+  Print CSS uses paged-media running headers/footers (tested with WeasyPrint).
+  Adapt the renderer only as needed to reuse the existing proposal PDF engine.
+  Candidate-only delivery; resolve the recipient from the selected candidate.
+-->
+<style>
+  @page {
+    size: A4;
+    margin: 100pt 62.45pt 51pt;
+    @top-center { content: element(letterhead); vertical-align: middle; }
+    @bottom-left { content: "Subject to Indore jurisdiction"; font: 9pt Carlito, "Calibri", sans-serif; color: #555; vertical-align: middle; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 9pt Carlito, "Calibri", sans-serif; color: #555; vertical-align: middle; }
+  }
+  * { box-sizing: border-box; }
+  html { color: #222; background: #fff; font-family: Carlito, Calibri, "Liberation Sans", sans-serif; font-size: 11pt; }
+  body { margin: 0; line-height: 1.35; }
+  .letterhead { position: running(letterhead); width: 470.4pt; padding: 0 0 6pt; border-bottom: .65pt solid #a11e28; }
+  .head-table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .head-table td { vertical-align: middle; padding: 0; border: 0; }
+  .head-logo { width: 30%; padding-left: 8pt !important; }
+  .head-logo img { display: block; width: 104pt; height: auto; }
+  .head-identity { text-align: right; width: 70%; }
+  .employer { font-size: 15pt; font-weight: 700; line-height: 1.15; margin: 0 0 3pt; }
+  .address { font-size: 9pt; color: #555; line-height: 1.25; overflow-wrap: anywhere; }
+  .date { color: #555; font-size: 10.5pt; margin: 0 0 9pt; }
+  h1 { font-size: 17pt; line-height: 1.18; margin: 0 0 12pt; font-weight: 700; break-after: avoid; }
+  h2 { font-size: 11pt; margin: 8pt 0 4pt; font-weight: 700; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 7pt 0 2pt; font-weight: 700; break-after: avoid; }
+  p { margin: 0 0 5pt; orphans: 2; widows: 2; }
+  .salutation { margin-bottom: 5pt; }
+  .employment { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 10.5pt; line-height: 1.2; margin: 0 0 8pt; }
+  .employment th, .employment td { border: .5pt solid #d0d0d0; padding: 3.1pt 5.5pt; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .employment th { width: 30%; background: #f1f1f1; color: #444; font-weight: 700; }
+  .employment tr:nth-child(odd) td { background: #fcfcfc; }
+  .employment tr { break-inside: avoid; }
+  .terms { margin-top: 0; }
+  .page-two { break-before: page; }
+  .page-two h3:first-child { margin-top: 0; }
+  ol.letters { list-style: lower-alpha; margin: 0 0 5pt; padding-left: 15.5pt; }
+  ol.letters li { padding-left: 1pt; margin: 0 0 5pt; orphans: 2; widows: 2; }
+  .acceptance { break-after: avoid; }
+  .signatures { border-top: .5pt solid #c9c9c9; padding-top: 5pt; margin-top: 12pt; break-inside: avoid; }
+  .signature-table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .signature-table td { width: 50%; vertical-align: top; padding: 0; overflow-wrap: anywhere; }
+  .signature-table td:last-child { text-align: right; padding-left: 10pt; }
+  .signature-table p { margin-bottom: 3pt; }
+  .signature-name { font-weight: 700; margin: 4pt 0 3pt !important; }
+  .signature-line { margin-top: 9pt !important; white-space: nowrap; }
+  .computer-note { font-size: 9.5pt; line-height: 1.25; color: #555; margin-top: 3pt !important; }
+  @media screen {
+    body { max-width: 210mm; margin: 0 auto; padding: 14mm 22mm; }
+    .letterhead { position: static; width: 100%; margin-bottom: 18pt; }
+    .page-two { margin-top: 18pt; }
+  }
+</style>
+</head>
+<body>
+<header class="letterhead">
+  <table class="head-table" role="presentation"><tr>
+    <td class="head-logo"><img src="data:image/jpeg;base64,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" alt="Jobmitra.com — Your online Job friend"></td>
+    <td class="head-identity"><div class="employer">e-Friend Technologies</div>
+      <div class="address">Corporate Office: 316, Shrinagar Extension,<br>Near Kalandi Park, Indore, MP - 452001</div>
+    </td>
+  </tr></table>
+</header>
+<main>
+  <p class="date">{{ mou_date }}</p>
+  <h1>Memorandum of Understanding (MoU)</h1>
+  <p class="salutation">Dear {{ candidate_name }},</p>
+  <p>This Memorandum of Understanding (MoU) sets out the terms and conditions of your contractual employment with e-Friend Technologies (the Company) for an assignment with our client, {{ client_name }} (the Client).</p>
+  <h2>Employment Details</h2>
+  <table class="employment" aria-label="Employment details">
+    <tbody>
+      <tr><th scope="row">Position</th><td><strong>{{ position }}</strong></td></tr>
+      <tr><th scope="row">Client assignment</th><td>{{ client_name }}</td></tr>
+      <tr><th scope="row">Employment type</th><td>Contract</td></tr>
+      <tr><th scope="row">Joining date</th><td>On or before {{ proposed_joining_date }}</td></tr>
+      <tr><th scope="row">Contract duration</th><td>Up to {{ contract_duration_months }} month{% if contract_duration_months != 1 %}s{% endif %}</td></tr>
+      <tr><th scope="row">Monthly CTC</th><td><strong>₹{{ monthly_ctc_amount }}</strong></td></tr>
+      <tr><th scope="row">Work schedule</th><td>{{ work_schedule }}</td></tr>
+      <tr><th scope="row">Probation period</th><td>{{ probation_period }}</td></tr>
+    </tbody>
+  </table>
+  <h2 class="terms">Terms and Conditions</h2>
+  <h3>1. Working hours</h3>
+  <p>Your work schedule will be as follows: {{ work_schedule }}. Working hours may vary depending on the Client’s service delivery requirements.</p>
+  <h3>2. Compensation and payroll</h3>
+  <p>Your gross monthly payout (CTC) will be INR {{ monthly_ctc_amount }} ({{ monthly_ctc_words }}), inclusive of Professional Tax, less applicable TDS. Payment will be processed through the Company’s regular payroll and will be made only upon approval of the work by the Client.</p>
+  <h3>3. Probation and performance review</h3>
+  <p>Your probation period will be {{ probation_period }}. Your performance will be reviewed at the end of the probation period.</p>
+  <h3>4. Confidentiality agreement</h3>
+  <p>As a condition of employment, you will be required to sign the Company’s standard confidentiality agreement.</p>
+  <h3>5. Termination and resignation</h3>
+  <p>The Company does not guarantee employment for any specific duration and may terminate your contractual employment at any time, with or without cause or prior notice. This provision supersedes all prior agreements and understandings concerning termination and may be amended only by a formal written contract signed by you and the Company’s signatory.</p>
+  <p>You may resign from the Company’s services by giving one month’s notice or paying salary in lieu of one month’s notice.</p>
+  <section class="page-two">
+    <h3>6. Leave policy</h3>
+    <ol class="letters">
+      <li>Leave of one or two days must be approved in advance by the Team Lead (TL) or HR. For leave exceeding two days, HR must obtain approval from the CTO.</li>
+      <li>Only 1.5 days of leave will be paid. Any leave beyond this limit will be unpaid.</li>
+      <li>Sick leave will be approved only upon submission of a medical certificate, which will be subject to subsequent verification.</li>
+    </ol>
+    <h3>7. Confidentiality and professional obligations</h3>
+    <ol class="letters">
+      <li>During your contractual tenure, you will devote your allotted working time, attention and skills to the Company’s business to the best of your ability. You must not, directly or indirectly, engage in or associate with any other business, activity, employment, work or course of study without the prior permission of the Company.</li>
+      <li>You must maintain the highest degree of confidentiality regarding all records, documents and other confidential information relating to the Company’s business, whether made known to you or entrusted to you by any means. You may use such information only in an authorised manner in the interests of the Company.</li>
+      <li>Confidential information means non-public information about the Company’s business and that of its customers learned during your contractual tenure. This includes, but is not limited to, organisational information, customer lists, employment policies, personnel, products, processes, ideas, concepts, projections, technology, manuals, drawings, designs, specifications, papers, resumes, records and other documents containing such information.</li>
+      <li>Breach of these confidentiality obligations will render you liable to summary dismissal under the termination clause above, in addition to any other remedy available to the Company in law.</li>
+    </ol>
+    <h2 class="acceptance">Acceptance of MoU</h2>
+    <p>Please sign, date and return a copy of this MoU within one working day to confirm your acceptance of the terms and conditions.</p>
+    <p>We welcome you to e-Friend Technologies and wish you success in your employment.</p>
+    <div class="signatures">
+      <table class="signature-table" role="presentation"><tr>
+        <td>
+          <p>With regards,</p>
+          <p class="signature-name">Vishal Agraval</p>
+          <p>{{ signatory_designation }}</p>
+          <p>e-Friend Technologies</p>
+          <p class="computer-note">Computer-generated MoU; no company seal or signature required.</p>
+        </td>
+        <td>
+          <p>Accepted and agreed by</p>
+          <p class="signature-name">{{ candidate_name }}</p>
+          <p class="signature-line">Signature: ______________________</p>
+          <p>Date: ______________________</p>
+        </td>
+      </tr></table>
+    </div>
+  </section>
+</main>
+</body>
+</html>

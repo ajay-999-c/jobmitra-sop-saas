@@ -221,6 +221,7 @@ def test_test_mode_restriction_and_mode_specific_fingerprint(fixture_store, sett
             "review_digest",
             "acknowledge_recipient_risk",
             "communication",
+            "mou_document_id",  # Absent in pre-MoU claims.
             "attachment",  # Absent in the pre-attachment durable claim format.
         },
     )

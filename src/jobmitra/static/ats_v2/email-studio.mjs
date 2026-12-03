@@ -1,4 +1,5 @@
 // Integration only: approved documents own their templates, wording and rendering.
+import {installMouEmail} from './mou.mjs';
 import {installOfferLetterControls} from './offer-letter.mjs';
 import {bindGmailSend} from './gmail-send.mjs';
 import {contextualEmailDocument} from './email-context.mjs';
@@ -52,10 +53,11 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  const doc=await load(frame,corrected);if(!doc||frame.contentDocument!==doc)return false;
  const win=frame.contentWindow;context=context?{...context}:null;
  const offer=installOfferLetterControls(doc,context);
+ const mou=installMouEmail(doc,context);
  if(context){doc.getElementById('roundName').value=context.roundName||'';win.JobmitraEmailStudio.setContext(context);}
  const sample=doc.getElementById('sampleBtn');sample.hidden=!context;
  if(context){sample.textContent='Reload candidate details';sample.addEventListener('click',event=>{event.stopImmediatePropagation();if(hasEmailChanges(frame)&&!window.confirm('Replace unsaved edits with the candidate details?'))return;win.JobmitraEmailStudio.setContext(context);remember(frame,key);},true);}
- installInterviewControls(doc,context);offer.refresh();
+ installInterviewControls(doc,context);offer.refresh();mou.refresh();
  let contextEpoch=0;
  doc.getElementById('candidateStatus').addEventListener('change',async()=>{
   if(!context?.jobId)return;
@@ -117,7 +119,7 @@ export function installContextualEmail(native,html,resolve){
  const overlay=document.getElementById('emailStudioOverlay'),frame=document.getElementById('emailStudioFrame'),heading=overlay.querySelector('.studio-head strong'),original=heading.textContent;let lastFocus=null,epoch=0;
  const close=()=>{overlay.hidden=true;lastFocus?.focus?.();};
  const present=()=>{lastFocus=document.activeElement;heading.textContent=original;frame.hidden=false;const p=document.getElementById('proposalStudioFrame');if(p)p.hidden=true;overlay.hidden=false;document.getElementById('closeEmailStudio').focus();};
- window.JobmitraUnified.openEmailStudio=context=>native.run(async()=>{const request=++epoch;context=await resolve(native,context);if(request!==epoch)return;const key=JSON.stringify([context.jobId,context.candidateId,context.viewStage,context.status,context.roundName,context.companyId,context.companyName,context.candidateName,context.candidateEmail,context.companyContacts,context.candidates?.map(c=>c.id)]);if(await loadCandidateEmail(frame,html,context,key))present();});
+ window.JobmitraUnified.openEmailStudio=context=>native.run(async()=>{const request=++epoch;context=await resolve(native,context);if(request!==epoch)return;const key=JSON.stringify([context.jobId,context.candidateId,context.viewStage,context.status,context.roundName,context.companyId,context.companyName,context.candidateName,context.candidateEmail,context.companyContacts,context.candidates?.map(c=>c.id),context.mouDocument?.id]);if(await loadCandidateEmail(frame,html,context,key))present();});
  window.JobmitraUnified.openProfileEmail=id=>native.run(async()=>{
   const request=++epoch,person=await native.api('/api/ats-v2/candidates/'+encodeURIComponent(id));if(request!==epoch)return;
   const memberships=native.jobs.filter(j=>j.candidates.some(c=>c.id===String(id)));

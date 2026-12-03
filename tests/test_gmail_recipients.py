@@ -193,7 +193,7 @@ def test_one_mime_request_headers_unicode_history_and_original_records(multi):
         assert audit.history(conn)[0]["recipients"] == result["recipients"]
 
 
-@pytest.mark.parametrize("template", sorted(audit.TEMPLATES - {"offer_letter"}))
+@pytest.mark.parametrize("template", sorted(audit.TEMPLATES - {"offer_letter", "mou"}))
 def test_every_existing_template_supports_reviewed_defaults_without_template_changes(
     multi, template
 ):
