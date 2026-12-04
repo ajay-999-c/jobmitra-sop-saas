@@ -36,7 +36,7 @@ function bindCopy(doc,ids,subjectId){
  for(const id of ids){const button=doc.getElementById(id);if(!button)continue;button.addEventListener('click',async event=>{
   event.preventDefault();event.stopImmediatePropagation();
   // Retain the composer's existing required-field/confidentiality validation.
-  const allowed=doc.defaultView.JobmitraEmailStudioCopyAllowed||doc.defaultView.JobmitraProposalCopyAllowed;if(!allowed?.())return;
+  const allowed=doc.defaultView.JobmitraEmailContentCopyAllowed||doc.defaultView.JobmitraEmailStudioCopyAllowed||doc.defaultView.JobmitraProposalCopyAllowed;if(!allowed?.())return;
   const body=doc.getElementById('emailBody'),subject=doc.getElementById(subjectId),isSubject=id.toLowerCase().includes('subject');
   const text=isSubject?(subject.value??subject.textContent):body.innerText;
   const ok=await copyEmailContent(doc,isSubject?null:body.firstElementChild?.outerHTML,text);
@@ -75,7 +75,7 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
   catch(error){if(ticket===contextEpoch&&frame.contentDocument===doc)notice(doc,error.message+' Reopen the selected JD email context.');}
  });
  doc.getElementById('notSelectedQuick').addEventListener('click',()=>doc.getElementById('candidateStatus').dispatchEvent(new Event('change',{bubbles:true})));
- const validated=win.JobmitraEmailStudioCopyAllowed;win.JobmitraEmailStudioCopyAllowed=()=>{if(win.JobmitraEmailContextPending){notice(doc,'Wait for the selected JD and template context to load.');return false;}return validated()&&(!win.JobmitraDraftRecipientsValid||win.JobmitraDraftRecipientsValid());};
+ const validated=win.JobmitraEmailStudioCopyAllowed;win.JobmitraEmailContentCopyAllowed=()=>{if(win.JobmitraEmailContextPending){notice(doc,'Wait for the selected JD and template context to load.');return false;}return validated();};win.JobmitraEmailStudioCopyAllowed=()=>win.JobmitraEmailContentCopyAllowed()&&(!win.JobmitraDraftRecipientsValid||win.JobmitraDraftRecipientsValid());
  let editedWhileConnecting=false;const mark=event=>{if(event.isTrusted)editedWhileConnecting=true;};doc.addEventListener('input',mark,true);doc.addEventListener('change',mark,true);
  bindCopy(doc,['copyEmailBtn','copySubjectBtn'],'emailSubject');void bindGmailSend(frame,context).then(()=>{if(frame.contentDocument===doc&&!editedWhileConnecting)remember(frame,key);}).catch(()=>notice(doc,'Gmail is unavailable. Existing manual copy remains available.')).finally(()=>{doc.removeEventListener('input',mark,true);doc.removeEventListener('change',mark,true);});win.addEventListener('jobmitra-email-sent',()=>remember(frame,key));remember(frame,key);return true;
 }

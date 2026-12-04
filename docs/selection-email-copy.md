@@ -22,3 +22,13 @@ artifacts. **Paste into an actual Gmail compose remains a user-assisted acceptan
 check**; the available browser cannot access the user's signed-in Gmail session.
 No real email was sent. Native Windows/office HTTP clipboard behavior remains to
 be checked after an approved deployment.
+
+## Confirmed standalone-workspace defect
+
+Reproduction at `/workspace-v12/email?tool=updates` with complete synthetic email
+content and no selected candidate returned `Add at least one To recipient` without
+even invoking the clipboard. Copy incorrectly shared Gmail recipient validation.
+The copy action now validates finalized content, required fields and confidentiality
+only; Gmail sending retains the full recipient check and canonical send context.
+A standalone manual-copy draft never authorizes Gmail sending. An actual browser
+rich paste and missing-required-field regression verify this distinction.

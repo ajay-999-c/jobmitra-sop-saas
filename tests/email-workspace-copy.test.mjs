@@ -41,3 +41,12 @@ test('an obsolete iframe load cannot populate a newer candidate draft',async()=>
  frame.contentDocument={querySelector:()=>({content:token1})};oldHandler();frame.onload();await Promise.resolve();assert.equal(resolved,false);
  const latest={querySelector:()=>({content:token2})};frame.contentDocument=latest;frame.onload();assert.equal(await second,latest);
 });
+
+test('standalone copy validates content independently while send retains recipient validation',()=>{
+ assert.ok(source.includes('const allowed=doc.defaultView.JobmitraEmailContentCopyAllowed||'));
+ const start=source.indexOf(' const validated=win.JobmitraEmailStudioCopyAllowed;'),end=source.indexOf('\n let editedWhileConnecting',start);
+ const win={JobmitraEmailStudioCopyAllowed:()=>true,JobmitraDraftRecipientsValid:()=>false};
+ vm.runInNewContext(source.slice(start,end),{win,doc:{},notice(){}});
+ assert.equal(win.JobmitraEmailContentCopyAllowed(),true);assert.equal(win.JobmitraEmailStudioCopyAllowed(),false);
+ win.JobmitraEmailContextPending=true;assert.equal(win.JobmitraEmailContentCopyAllowed(),false);
+});
