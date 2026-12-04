@@ -345,7 +345,9 @@ def message(settings, data, reference, *, recipient=None, recipients=None):
         re.I,
     ):
         raise GmailError("Complete missing contextual fields before sending this email.")
-    _ReviewedHTML(convert_charrefs=True).feed(data.html)
+    from .selection_email import reviewed_body
+
+    _ReviewedHTML(convert_charrefs=True).feed(reviewed_body(data))
     if not data.plain.strip() or not data.html.strip():
         raise GmailError("Review both the email preview and subject before sending.")
     result = EmailMessage()

@@ -1,0 +1,24 @@
+# Approved selection email and Copy Formatted — 4 December 2026
+
+The selected-stage composer previously used its older generic stage renderer.
+It now lazily loads the supplied, checksum-pinned celebratory template, with escaped
+canonical candidate/company/position/location substitutions. Its wording, emojis,
+review link, disclaimer and responsive single-line heading are preserved. Preview,
+clipboard HTML and Gmail MIME use the same rendered body. The only stylesheet
+exception in Gmail validation is this exact approved responsive CSS; arbitrary
+style elements remain rejected.
+
+The reported clipboard failure was **not reproduced** in the isolated Mac browser:
+the existing HTTP-compatible copy event successfully delivered HTML and plain text.
+An actual browser paste retained six tables, the logo, emojis and disclaimer.
+Code inspection and a deliberately denied clipboard probe did confirm that the old
+failure message had no usable selection action. The fallback now focuses/selects
+the finalized preview for a normal keyboard copy. Failed copy never reports success;
+attachments are explicitly excluded. No browser security settings are changed.
+
+Focused checks: 8 JavaScript cases, 2 SQLite/PostgreSQL MIME cases, generated-source,
+Ruff and whitespace passed. Actual isolated composer screenshots are private local
+artifacts. **Paste into an actual Gmail compose remains a user-assisted acceptance
+check**; the available browser cannot access the user's signed-in Gmail session.
+No real email was sent. Native Windows/office HTTP clipboard behavior remains to
+be checked after an approved deployment.

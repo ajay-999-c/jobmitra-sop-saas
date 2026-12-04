@@ -17,6 +17,7 @@ function remember(frame,key){sessions.set(frame,{key,document:frame.contentDocum
 window.addEventListener('beforeunload',event=>{if([...frames].some(f=>f.isConnected&&hasEmailChanges(f))){event.preventDefault();event.returnValue='';}});
 
 export async function copyEmailContent(doc,html,text){
+ doc.defaultView.focus?.();
  let supplied=false;
  const onCopy=event=>{if(!event.clipboardData)return;event.clipboardData.setData('text/plain',text);if(html)event.clipboardData.setData('text/html',html);event.preventDefault();supplied=true;};
  const selection=doc.defaultView.getSelection(),ranges=[];
@@ -28,6 +29,9 @@ export async function copyEmailContent(doc,html,text){
  return false;
 }
 function notice(doc,message){let node=doc.getElementById('integratedEmailNotice');if(!node){node=doc.createElement('p');node.id='integratedEmailNotice';node.setAttribute('role','status');node.style.cssText='margin:12px;padding:12px;background:#fff6f6;color:#92303a;border:1px solid #efd5d8;border-radius:8px';doc.body.prepend(node);}node.textContent=message;}
+function manualCopy(doc){
+ const body=doc.getElementById('emailBody');body.tabIndex=-1;body.focus();body.scrollIntoView({block:'center'});const range=doc.createRange();range.selectNodeContents(body);const selection=doc.defaultView.getSelection();selection.removeAllRanges();selection.addRange(range);notice(doc,'Email selected. Press Ctrl+C (Windows) or Command+C (Mac), then paste into your draft. Attachments are not copied.');
+}
 function bindCopy(doc,ids,subjectId){
  for(const id of ids){const button=doc.getElementById(id);if(!button)continue;button.addEventListener('click',async event=>{
   event.preventDefault();event.stopImmediatePropagation();
@@ -37,6 +41,7 @@ function bindCopy(doc,ids,subjectId){
   const text=isSubject?(subject.value??subject.textContent):body.innerText;
   const ok=await copyEmailContent(doc,isSubject?null:body.firstElementChild?.outerHTML,text);
   notice(doc,ok?(isSubject?'Subject copied.':doc.getElementById('candidateStatus')?.value==='offer_letter'?'Formatted email copied. The offer attachment was NOT copied; attach it manually before sending.':'Formatted email copied. Review the recipient and manually attach any required document before sending.'):'Automatic copy unavailable. Select the preview and copy it manually.');
+  if(!ok&&!isSubject){const select=doc.createElement('button');select.type='button';select.textContent='Select email for manual copy';select.onclick=()=>manualCopy(doc);doc.getElementById('integratedEmailNotice').append(select);}
  },true);}
 }
 async function load(frame,html){
@@ -52,6 +57,8 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  const corrected=contextualEmailDocument(html).replace('window.JobmitraEmailStudio=Object.freeze', 'window.JobmitraEmailStudioCopyAllowed=validate;window.JobmitraEmailStudio=Object.freeze');
  const doc=await load(frame,corrected);if(!doc||frame.contentDocument!==doc)return false;
  const win=frame.contentWindow;context=context?{...context}:null;
+ const selection=async()=>{win.JobmitraSelectionTemplate=await (await import('./selection-email.mjs')).loadSelectionEmail();};
+ if(context?.status==='selected')await selection();
  const offer=installOfferLetterControls(doc,context);
  const mou=installMouEmail(doc,context);
  const docOption=doc.createElement('option');docOption.value='document_request';docOption.textContent='Document Request · Onboarding';doc.getElementById('candidateStatus').querySelector('option[value="offer_received"]').before(docOption);
@@ -61,10 +68,10 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  installInterviewControls(doc,context);offer.refresh();mou.refresh();
  let contextEpoch=0;
  doc.getElementById('candidateStatus').addEventListener('change',async()=>{
-  if(!context?.jobId)return;
+  if(!context?.jobId){if(doc.getElementById('candidateStatus').value==='selected'){try{await selection();win.JobmitraEmailStudio.refreshContext({});}catch(error){notice(doc,error.message);}}return;}
   const ticket=++contextEpoch,status=doc.getElementById('candidateStatus').value;
   win.JobmitraEmailContextPending=true;
-  try{const updated=await pipelineEmailContext({api:async path=>{const response=await fetch(path,{credentials:'same-origin',cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Email context is unavailable.');return data;}},{...context,status,templateOverride:true,candidates:context.candidates||[{id:context.candidateId}]});if(ticket!==contextEpoch||frame.contentDocument!==doc)return;Object.assign(context,updated);win.JobmitraEmailStudio.refreshContext(context);win.JobmitraEmailContextPending=false;doc.dispatchEvent(new Event('jobmitra-context-ready'));}
+  try{if(status==='selected')await selection();const updated=await pipelineEmailContext({api:async path=>{const response=await fetch(path,{credentials:'same-origin',cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Email context is unavailable.');return data;}},{...context,status,templateOverride:true,candidates:context.candidates||[{id:context.candidateId}]});if(ticket!==contextEpoch||frame.contentDocument!==doc)return;Object.assign(context,updated);win.JobmitraEmailStudio.refreshContext(context);win.JobmitraEmailContextPending=false;doc.dispatchEvent(new Event('jobmitra-context-ready'));}
   catch(error){if(ticket===contextEpoch&&frame.contentDocument===doc)notice(doc,error.message+' Reopen the selected JD email context.');}
  });
  doc.getElementById('notSelectedQuick').addEventListener('click',()=>doc.getElementById('candidateStatus').dispatchEvent(new Event('change',{bubbles:true})));

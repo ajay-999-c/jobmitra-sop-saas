@@ -24,3 +24,6 @@ src/jobmitra/modules/ats_v2/onboarding_v1*.sql text eol=lf
 "Jobmitra_Onboarding_Placement_Payment_Tracking (1).html" -text
 src/jobmitra/static/ats_v2/onboarding.css text eol=lf
 src/jobmitra/static/ats_v2/onboarding-documents.mjs text eol=lf
+
+"Jobmitra_Selection_Confirmation_Template (4).html" -text
+src/jobmitra/static/ats_v2/selection-email.html text eol=lf

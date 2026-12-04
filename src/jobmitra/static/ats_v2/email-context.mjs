@@ -1,3 +1,4 @@
+import {renderSelectionEmail} from './selection-email.mjs';
 import {documentRequestContent} from './onboarding-email.mjs';
 import {documents} from './onboarding-documents.mjs';
 import {mouEmailContent} from './mou.mjs';
@@ -58,6 +59,7 @@ export function contextualEmailDocument(html){
  replace("case 'selected':", `case 'document_request': content=(${documentRequestContent.toString()})(data,{get,escapeHtml,documents:${JSON.stringify(documents)}});break;\n        case 'mou': content=(${mouEmailContent.toString()})(data,{get,escapeHtml});break;\n        case 'offer_letter': content=(${offerLetterContent.toString()})(data,{get,escapeHtml});break;\n        case 'selected':`);
  replace("if(get('companyName'))content.details=","if(!['offer_letter','mou'].includes(status)&&get('companyName'))content.details=");
  // Same validator is used by Copy and Gmail Send; no separate rendered body.
+ replace('    function makeEmailHTML(data,content) {',`    function makeEmailHTML(data,content) {\n      if(data.status==='selected'&&window.JobmitraSelectionTemplate)return (${renderSelectionEmail.toString()})(window.JobmitraSelectionTemplate,data);`);
  replace('    function validate() {','    function originalValidate() {');
  replace('    function originalValidate() {',`    function validate(){
       const interviewValidation=window.JobmitraInterviewValidate?.();if(interviewValidation===false)return false;if(interviewValidation!==true&&!originalValidate())return false;

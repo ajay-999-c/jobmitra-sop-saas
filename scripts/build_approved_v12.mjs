@@ -1,3 +1,4 @@
+import './build_selection_email.mjs';
 // Rebuild the approved presentation without writing to its immutable source.
 // Usage: npm ci --ignore-scripts && npm run build:v12 (or npm run check:v12)
 import './build_mou.mjs';
