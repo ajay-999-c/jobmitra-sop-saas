@@ -50,3 +50,12 @@ test('standalone copy validates content independently while send retains recipie
  assert.equal(win.JobmitraEmailContentCopyAllowed(),true);assert.equal(win.JobmitraEmailStudioCopyAllowed(),false);
  win.JobmitraEmailContextPending=true;assert.equal(win.JobmitraEmailContentCopyAllowed(),false);
 });
+
+test('accepted pipeline mail refreshes its own JD rather than the full workspace snapshot',async()=>{
+ const handlers=new Map(),node={querySelector:()=>({textContent:'Email Studio'}),addEventListener(){},shadowRoot:{addEventListener(){}}};
+ const window={JobmitraUnified:{},addEventListener:(name,fn)=>handlers.set(name,fn)},document={getElementById:()=>node,addEventListener(){}};
+ const calls=[],ctx=vm.createContext({window,document,loadCandidateEmail:async()=>false});
+ vm.runInContext(source.slice(source.indexOf('export function installContextualEmail')).replace('export ',''),ctx);
+ ctx.installContextualEmail({run:fn=>fn(),refreshJD:async id=>calls.push('job:'+id),refresh:async()=>calls.push('all')},'',async(_,x)=>x);
+ await handlers.get('jobmitra-email-history-update')({detail:{jobId:'7'}});assert.deepEqual(calls,['job:7']);
+});

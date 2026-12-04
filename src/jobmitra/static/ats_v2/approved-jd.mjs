@@ -149,7 +149,7 @@ function header(){
       return r||stageEventsAt(b,k)-stageEventsAt(a,k);
     });
     const stageCount=k=>stageRows(k).length;
-    const stagePending=k=>stageRows(k).filter(c=>stageDecision(c,k)==='PENDING').length;
+    const stagePending=k=>stageRows(k).filter(c=>!['NOT_SELECTED','NOT_JOINED','SELECTION_CANCELLED'].includes(stageOf(c))&&stageDecision(c,k)==='PENDING').length;
     const stageStatusHTML=s=>({PENDING:'<span class="stage-state pending">● Awaiting action</span>',ADVANCED:'<span class="stage-state advanced">✓ Advanced</span>',COMPLETED:'<span class="stage-state advanced">✓ Completed</span>',REJECTED:'<span class="stage-state rejected">✕ Not selected</span>'}[s]||'');
     const lerpHex=(a,b,t)=>{
       const pa=a.match(/\w\w/g).map(x=>parseInt(x,16)),pb=b.match(/\w\w/g).map(x=>parseInt(x,16));

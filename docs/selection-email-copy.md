@@ -18,8 +18,9 @@ attachments are explicitly excluded. No browser security settings are changed.
 
 Focused checks: 8 JavaScript cases, 2 SQLite/PostgreSQL MIME cases, generated-source,
 Ruff and whitespace passed. Actual isolated composer screenshots are private local
-artifacts. **Paste into an actual Gmail compose remains a user-assisted acceptance
-check**; the available browser cannot access the user's signed-in Gmail session.
+artifacts. **Actual Gmail compose paste was verified by the user on 4 December 2026**,
+who confirmed “Formatting pasted correctly” after reloading the corrected isolated
+workspace. This was an unsent draft; the agent did not access the Gmail account.
 No real email was sent. Native Windows/office HTTP clipboard behavior remains to
 be checked after an approved deployment.
 
