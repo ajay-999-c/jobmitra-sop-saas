@@ -73,6 +73,7 @@ export function workspaceMarkup(ui){
  return style+`<link rel="stylesheet" href="/static/ats-v2/jd-clean.css"><link rel="stylesheet" href="/static/ats-v2/jd-workspace.css">
 <div class="layout"><aside class="jd-sidebar"><nav aria-label="JD workspace navigation">
 <div class="navgroup">JD Tracking</div><button class="workspace-tab" id="navDashboard" type="button">JD Dashboard</button>
+<button class="workspace-tab" data-payment-kind="CANDIDATE" type="button">Candidate Payment Tracking</button><button class="workspace-tab" data-payment-kind="COMPANY" type="button">Company Payment Tracking</button>
 <div class="navgroup">Selected JD</div><button class="workspace-tab" id="navPipeline" type="button">Candidate Pipeline</button>
 <button class="workspace-tab" id="navDetails" type="button">Edit JD</button><button class="workspace-tab" id="navWorkflow" type="button">Interview Rounds (Add/Remove)</button>
 <button class="workspace-tab" id="navPlacement" type="button">Placement &amp; Billing</button><button class="workspace-tab" id="navHistory" type="button">JD Activity</button>

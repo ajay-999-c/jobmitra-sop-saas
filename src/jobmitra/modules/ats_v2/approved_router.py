@@ -30,6 +30,7 @@ from .jd_dashboard import Filters as JDDashboardFilters
 from .mou_router import router as mou_router
 from .onboarding_router import router as onboarding_router
 from .parsed_router import router as parsed_router
+from .payment_router import router as payment_router
 from .profile_router import router as profile_router
 from .proposal_router import router as proposal_pdf_router
 from .router import AtsRoute
@@ -41,6 +42,7 @@ router = APIRouter(prefix="/approved", route_class=AtsRoute)
 router.include_router(proposal_pdf_router)
 router.include_router(mou_router)
 router.include_router(onboarding_router)
+router.include_router(payment_router)
 router.include_router(profile_router)
 router.include_router(parsed_router)
 

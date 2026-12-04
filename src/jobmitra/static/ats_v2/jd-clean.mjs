@@ -74,6 +74,13 @@ export function installCleanJD(native,options){
  installDirectMovement(native,options);
  window.addEventListener('jobmitra-mou-update',event=>void native.run(async()=>{await native.refreshJD(event.detail.jobId,{force:true});options.renderCandidates?.();}));
  const root=options.root,states=new Map(),attach=createPoolAttacher(native),busy=new Set();
+ let paymentCleanup=null,paymentTicket=0,savedVisibility=null;
+ const keepPaymentVisible=()=>{if(!savedVisibility)return;const host=root.getElementById('paymentsHost');for(const node of savedVisibility.keys())if(node!==host&&!node.hidden)node.hidden=true;};
+ new MutationObserver(keepPaymentVisible).observe(root.querySelector('main'),{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+ root.addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;
+  if(button.dataset.paymentKind){event.stopImmediatePropagation();event.preventDefault();const ticket=++paymentTicket;paymentCleanup?.();const main=root.querySelector('main');let host=root.getElementById('paymentsHost');if(!host){host=document.createElement('div');host.id='paymentsHost';main.append(host);}savedVisibility??=new Map([...main.children].filter(c=>c!==host).map(c=>[c,c.hidden]));for(const child of savedVisibility.keys())child.hidden=true;host.hidden=false;root.querySelectorAll('.workspace-tab').forEach(b=>b.classList.toggle('active',b===button));void native.run(async()=>{const {openPayments}=await import('./payments.mjs');if(ticket!==paymentTicket)return;const dispose=await openPayments(host,native,button.dataset.paymentKind);if(ticket===paymentTicket)paymentCleanup=dispose;else dispose();},options.toast);return;}
+  if(savedVisibility&&button.closest('.jd-sidebar')){paymentTicket++;paymentCleanup?.();root.getElementById('paymentsHost').hidden=true;root.querySelectorAll('[data-payment-kind]').forEach(b=>b.classList.remove('active'));for(const [node,hidden]of savedVisibility)node.hidden=hidden;savedVisibility=null;}
+ },true);
  const $=id=>root.getElementById(id),context=()=>options.context();
  const state=()=>{const id=String(context().job.id);if(!states.has(id))states.set(id,{mode:'find',filter:'reached',query:'',draftQuery:'',page:1,result:null,loaded:null,snapshot:null,loading:false,debouncing:false,request:searchRequest(),error:''});return states.get(id);};
  const active=()=>context().stage==='POOL';
