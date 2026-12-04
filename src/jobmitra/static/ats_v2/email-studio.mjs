@@ -54,6 +54,7 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  const win=frame.contentWindow;context=context?{...context}:null;
  const offer=installOfferLetterControls(doc,context);
  const mou=installMouEmail(doc,context);
+ const docOption=doc.createElement('option');docOption.value='document_request';docOption.textContent='Document Request · Onboarding';doc.getElementById('candidateStatus').querySelector('option[value="offer_received"]').before(docOption);
  if(context){doc.getElementById('roundName').value=context.roundName||'';win.JobmitraEmailStudio.setContext(context);}
  const sample=doc.getElementById('sampleBtn');sample.hidden=!context;
  if(context){sample.textContent='Reload candidate details';sample.addEventListener('click',event=>{event.stopImmediatePropagation();if(hasEmailChanges(frame)&&!window.confirm('Replace unsaved edits with the candidate details?'))return;win.JobmitraEmailStudio.setContext(context);remember(frame,key);},true);}

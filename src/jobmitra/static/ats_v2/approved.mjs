@@ -1,7 +1,7 @@
 // Generated from immutable approved V12 HTML. Source SHA-256: a4c9a21cef040457fce8c4872d09d490962f5b98301703d7e1287fdcbf32340e
 import {native} from './approved-api.mjs';
 import {createProfileNavigation} from './profile-navigation.mjs';
-const paths={"jd":"./approved-jd.mjs?v=cd172954fce00aa1","candidate":"./approved-candidate.mjs?v=c33cb3e92738f831","companies":"./approved-companies.mjs?v=c53402a831ce54c9","email":"./approved-email.mjs?v=8b842393ae026129"},loaded=new Map();let epoch=0;
+const paths={"jd":"./approved-jd.mjs?v=c448d37abffb7447","candidate":"./approved-candidate.mjs?v=c33cb3e92738f831","companies":"./approved-companies.mjs?v=c53402a831ce54c9","email":"./approved-email.mjs?v=8b842393ae026129"},loaded=new Map();let epoch=0;
 const hostCompanies=document.getElementById('companiesHost'),hostCandidate=document.getElementById('candidateHost'),hostJD=document.getElementById('jdHost');
 const candidateShadow=hostCandidate.attachShadow({mode:'open'}),jdShadow=hostJD.attachShadow({mode:'open'}),companyShadow=hostCompanies.attachShadow({mode:'open'});
 const context={hostCompanies,hostCandidate,hostJD,candidateShadow,jdShadow,companyShadow,activate};

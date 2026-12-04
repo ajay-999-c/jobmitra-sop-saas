@@ -37,6 +37,7 @@ TEMPLATES = frozenset(
         "offer_received",
         "offer_letter",
         "mou",
+        "document_request",
         "joined",
         "not_selected",
         "candidate_submission",
@@ -184,8 +185,10 @@ def recipient_context(conn, settings, candidate_id):
 
 
 def _context(conn, settings, data):
-    if data.template_id in {"offer_letter", "mou"}:
-        name = "MoU" if data.template_id == "mou" else "Offer Letter"
+    if data.template_id in {"offer_letter", "mou", "document_request"}:
+        name = {"mou": "MoU", "document_request": "Document Request"}.get(
+            data.template_id, "Offer Letter"
+        )
         raise AtsError(name + " requires explicit recipient and attachment review.")
     if data.template_id not in TEMPLATES:
         raise AtsError("This template remains a manual/copy email workflow.")

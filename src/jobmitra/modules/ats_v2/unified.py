@@ -39,6 +39,8 @@ class Action(BaseModel):
             raise ValueError("A reason is required")
         if self.action == "JOIN" and not self.confirmation_evidence:
             raise ValueError("Confirm actual joining with evidence or confirmation details")
+        if self.action == "JOIN" and self.effective_on is None:
+            raise ValueError("Enter and confirm the actual joining date")
         return self
 
 

@@ -23,6 +23,7 @@ CANDIDATE_PRIVATE = frozenset(
         "offer_received",
         "offer_letter",
         "mou",
+        "document_request",
         "joined",
     }
 )
@@ -153,12 +154,16 @@ def finalize(conn, settings, data):
             file_base64=base64.b64encode(blob).decode("ascii"),
         )
     attachment = for_draft(data)
-    if data.template_id == "offer_letter":
+    if data.template_id in {"offer_letter", "document_request"}:
         if not ctx["jd_candidate_id"]:
             raise AtsError("Select the candidate's JD before preparing an offer letter.")
         link = one(conn, "jd_candidates", ctx["jd_candidate_id"])
         if link["stage_code"] != "SELECTED" or link["selection_outcome"] != "PENDING_JOINING":
             raise AtsError("Offer Letter requires an unresolved company selection.", 409)
+        if data.template_id == "document_request":
+            from jobmitra.modules.ats_v2.onboarding import check_document_list
+
+            check_document_list(data.html)
     if data.draft_context != ctx["draft_context"]:
         raise AtsError(
             "Candidate, selected JD or company contacts changed. Reload email context.", 409

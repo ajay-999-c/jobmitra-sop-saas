@@ -226,6 +226,7 @@ def test_stale_selection_failure_cleanup_and_stored_hash_validation(contract):
         ctx["jd_candidate_id"],
         unified.Action(
             action="JOIN",
+            effective_on=unified.office_today(),
             actor_name="Synthetic employee",
             idempotency_key=uuid4(),
             confirmation_evidence="Synthetic actual joining confirmation",

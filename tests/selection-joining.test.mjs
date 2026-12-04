@@ -9,7 +9,8 @@ test('selection omits date and uses audited direct progression when not at the f
  assert.ok(calls[1][0].endsWith('/outcome'));assert.ok(!('effective_on' in calls[1][1]));
  }finally{globalThis.prompt=old;}
 });
-test('joining requires explicit evidence but no date prompt',async()=>{
- const calls=[],prompts=[],old=globalThis.prompt;globalThis.prompt=message=>{prompts.push(message);return 'Candidate confirmed actual joining';};
- try{await native.outcome.call({...native,authorize:async()=> 'Employee',key:()=> 'reference',api:async(...args)=>calls.push(args)},{id:'7',workflowVersion:2},{linkId:9,stageCode:'SELECTED'},'JOIN',{});assert.equal(prompts.length,1);assert.ok(!prompts[0].includes('YYYY'));assert.ok(!('effective_on' in calls[0][1]));assert.equal(calls[0][1].action,'JOIN');}finally{globalThis.prompt=old;}
+test('joining uses an explicitly selected date and never silently defaults today',async()=>{
+ const calls=[];const n={...native,authorize:async()=> 'Employee',key:()=> 'reference',chooseJoiningDate:async()=> '2026-12-04',api:async(...args)=>calls.push(args)};
+ await n.outcome({id:'7',workflowVersion:2},{linkId:9,stageCode:'SELECTED'},'JOIN',{});
+ assert.equal(calls[0][1].effective_on,'2026-12-04');assert.match(calls[0][1].confirmation_evidence,/explicitly confirmed/);
 });

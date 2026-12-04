@@ -1,5 +1,7 @@
 # Contractual MoU in Selected by Company
 
+> **4 December 2026 update:** The onboarding workflow supersedes the earlier automatic joining date. Selection still requires no date; joining now requires one empty Actual Joining Date input, employee entry and confirmation. Historical dates and events are preserved.
+
 This optional document workflow applies to explicitly authorized **Contract** employment
 with **e-Friend Technologies**. It does not make an MoU mandatory for every selection.
 The normal Offer Letter workflow remains available.

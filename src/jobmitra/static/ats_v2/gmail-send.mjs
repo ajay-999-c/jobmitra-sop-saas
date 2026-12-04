@@ -1,7 +1,7 @@
 // Optional adapter around the unchanged approved Email Studio document.
 import {uuid} from './crypto.mjs';
 import {createRecipientEditor,companyTemplates} from './email-recipients.mjs';
-export const candidateTemplates=new Set(['jobmitra_screening','screening_completed','screening_cleared','interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','mou','joined','not_selected']);
+export const candidateTemplates=new Set(['jobmitra_screening','screening_completed','screening_cleared','interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','mou','document_request','joined','not_selected']);
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function emailEntries(events,now=Date.now()){
  const entries=new Map();

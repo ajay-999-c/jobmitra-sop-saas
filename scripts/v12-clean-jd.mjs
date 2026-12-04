@@ -24,7 +24,7 @@ export function cleanJDStyles(){
 .workflow-form .round-description{grid-column:2/-1;display:grid;gap:5px;font-size:12px}.workflow-form .round-description small{color:#65768b}.workflow-form .round-description textarea{resize:vertical;min-height:52px}
 .jd-clean .profile-name{display:block;border:0;background:transparent;padding:0;color:#26394e;font:inherit;font-weight:750;font-size:13px;text-align:left;cursor:pointer}.jd-clean .profile-name:hover{text-decoration:underline}.jd-clean .profile-name:focus-visible{outline:2px solid #d51e29;outline-offset:3px}
 .jd-clean #cleanSearchForm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.jd-clean #cleanSearchForm .searchfield{flex:1;min-width:180px}.jd-clean #registerPipelineCandidate{margin-left:auto;flex-shrink:0}.jd-clean #cleanSearchForm>.btn{min-height:38px}
-.jd-clean .group{flex:0 0 auto}
+.jd-clean .rail{display:flex;flex-wrap:wrap;overflow-x:visible;align-items:flex-start;gap:18px}.jd-clean .group{flex:0 1 auto;min-width:0;max-width:100%}.jd-clean .steps{display:flex;flex-wrap:wrap;max-width:100%;align-items:center}.jd-clean .next-arrow{flex:none}
 .jd-clean .stage{width:138px;min-width:138px;max-width:138px;height:114px;min-height:114px;max-height:114px;flex:0 0 138px;display:grid;grid-template-rows:32px 25px 14px;gap:0;align-content:space-between}
 .jd-clean .stage-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere;line-height:16px;height:32px;min-height:32px;max-height:32px;min-width:0}
 .jd-clean .stage-num,.jd-clean .stage-meta{align-self:start;min-width:0}

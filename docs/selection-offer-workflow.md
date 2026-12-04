@@ -1,5 +1,7 @@
 # Selection, Offer Letter and joining — 3 December 2026
 
+> **4 December 2026 update:** The onboarding workflow supersedes the earlier automatic joining date. Selection still requires no date; joining now requires one empty Actual Joining Date input, employee entry and confirmation. Historical dates and events are preserved.
+
 ## Selection and joining
 
 A valid date alone did not make an early selection succeed. Reproduction against

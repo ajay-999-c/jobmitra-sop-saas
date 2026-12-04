@@ -29,7 +29,7 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
   this.renderAccess();
   return this.actor;
  },
- async run(fn,notify){try{return await fn();}catch(error){(notify||alert)(error.message);return null;}},
+ async run(fn,notify){try{return await fn();}catch(error){if(!error.cancelled)(notify||alert)(error.message);return null;}},
  async loadEmployees(){this.employees=(await this.api('/api/v12/approved/employee-options')).map(e=>({id:e.id,name:e.display_name,active:!!e.is_active}));return this.employees;},
  emptyJD(){return{id:'',company:'',companyId:'',companyContact:'',recruiterId:'',recruiterName:'Unassigned',revision:null,title:'',location:'',workMode:'',skills:'',notes:'',fullJD:'',qualification:'',experienceMin:'',experienceMax:'',salaryMin:'',salaryMax:'',salaryPeriod:'MONTHLY',salaryBasis:'UNKNOWN',vacancies:'',status:'ACTIVE',workflowMode:'UNKNOWN',workflowVersion:0,rounds:[],candidates:[],events:[],createdAt:null,targetDate:null};},
  event(e){const p=e.payload||e.payload_json||{},a=e.after||e.after_json||{};return{type:e.event_type==='COMPANY_SELECTED'||e.event_type==='JOINING_CONFIRMED'?'MOVED':e.event_type==='POOL_ADDED'?'ADDED':e.event_type,at:e.created_at,fromKey:e.from_stage,toKey:e.to_stage,fromName:e.from_label_snapshot,toName:e.to_label_snapshot,fromRoundId:p.from_round_id||e.before?.round_id||e.before_json?.round_id||p.feedback_stage?.round_id||null,toRoundId:p.to_round_id||a.round_id||p.feedback_stage?.round_id||null,feedback:e.feedback||a.notes||'',feedbackSource:e.feedback_source,workflowVersion:e.workflow_version,scheduledAt:p.scheduledAt||a.details?.scheduledAt,...p};},
@@ -100,11 +100,12 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
   const actual=await this.api(`/api/ats-v2/candidates/${cid}/resumes`);if(!actual.some(r=>r.id===data.id&&r.sha256===digest))throw Error('Resume read-back did not confirm the uploaded bytes.');return data;
  },
  async activity(cid,body,owner){await this.authorize();return this.api('/api/v12/approved/candidates/'+cid+'/activity',body,'POST',owner);},
- async outcome(job,c,action,owner,feedback=null,feedback_source='NOT_SPECIFIED'){
-  const actor_name=await this.authorize(),automatic=['SELECT','JOIN'].includes(action);
-  const effective_on=automatic?null:prompt('Effective date (YYYY-MM-DD)',this.today);if(!automatic&&!effective_on)throw Error('No outcome was recorded.');
+ async chooseJoiningDate(job,c){const {chooseJoiningDate}=await import('./onboarding.mjs');return chooseJoiningDate(job,c,this.today);},
+ async outcome(job,c,action,owner,feedback=null,feedback_source='NOT_SPECIFIED',facts=null){
+  const actor_name=await this.authorize(),automatic=action==='SELECT';
+  const effective_on=action==='JOIN'?(facts?.confirmed===true?facts.actual_joining_date:await this.chooseJoiningDate(job,c)):automatic?null:prompt('Effective date (YYYY-MM-DD)',this.today);if(!automatic&&!effective_on)throw Error('Enter the actual outcome date.');
   const reason=['NOT_JOINED','CANCEL','REACTIVATE'].includes(action)?prompt('Reason for this outcome')||'':'';
-  const confirmation_evidence=action==='JOIN'?prompt('Confirm actual joining · confirmation details')||'':'';
+  const confirmation_evidence=action==='JOIN'?'Employee explicitly confirmed actual joining on '+effective_on:'';
   if(action==='JOIN'&&!confirmation_evidence.trim())throw Error('Actual joining must be explicitly confirmed.');
   if(action==='SELECT'&&c.nextStage!=='SELECTED')return this.api(`/api/v12/approved/jobs/${job.id}/candidates/${c.linkId}/advance-to`,{destination_stage:'SELECTED',destination_round_id:null,expected_stage:c.stageCode,expected_round_id:c.stageId||null,workflow_version:job.workflowVersion,idempotency_key:this.key(owner)},'POST',owner);
   return this.api(`/api/v12/approved/jobs/${job.id}/candidates/${c.linkId}/outcome`,{action,actor_name,...(effective_on?{effective_on}:{}),reason,confirmation_evidence,feedback,feedback_source,workflow_version:job.workflowVersion,expected_stage:c.stageCode,idempotency_key:this.key(owner)},'POST',owner);

@@ -19,6 +19,7 @@ def test_selection_and_explicit_joining_default_to_server_date_without_duplicate
     assert selected["selected_at_utc"] and selected["joined_on"] is None
     action = unified.Action(
         action="JOIN",
+        effective_on=unified.office_today(),
         actor_name="Isolated employee declaration",
         idempotency_key=uuid4(),
         confirmation_evidence="Candidate confirmed actual joining",

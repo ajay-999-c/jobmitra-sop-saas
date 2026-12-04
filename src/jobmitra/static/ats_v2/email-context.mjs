@@ -1,3 +1,5 @@
+import {documentRequestContent} from './onboarding-email.mjs';
+import {documents} from './onboarding-documents.mjs';
 import {mouEmailContent} from './mou.mjs';
 import {offerLetterContent} from './offer-letter.mjs';
 import {interviewContent} from './interview-email.mjs';
@@ -8,7 +10,7 @@ export function contextualEmailDocument(html){
  replace('const get = (id) => $(id).value.trim();',"const get = (id) => $(id)?.value?.trim()||'';");
  replace("let isDemo = false;",`let isDemo = false;
  let integratedContext={};
- const companyTemplates=new Set(['interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','mou','joined']);
+ const companyTemplates=new Set(['interview_scheduled','technical_interview','custom_round','round1_completed','round1_cleared','round2_completed','round2_cleared','final_completed','selected','offer_received','offer_letter','mou','document_request','joined']);
  const discloseCompany=s=>companyTemplates.has(s);
  const completedCustom=()=>get('candidateStatus')==='custom_round'&&integratedContext.roundCompleted===true;
  const companyRecipient=()=>window.JobmitraDraftRecipients?.().find(r=>r.type==='TO')?.name||companyContactOptions.find(c=>c.email.toLowerCase()===get('recipientEmail').toLowerCase())?.name||(integratedContext.companyEmail?.toLowerCase()===get('recipientEmail').toLowerCase()?integratedContext.companyContactName:'')||'Hiring Team';`);
@@ -53,7 +55,7 @@ export function contextualEmailDocument(html){
  replace("title:'Your screening with Jobmitra',sub:'A step towards exploring your next opportunity.'", "title:'Your Jobmitra Screening Invitation',sub:'Please review the screening details and share your availability.'");
  replace("body:'Our team is reviewing the information discussed. No decision regarding progression has been communicated at this stage.'", "body:'Our team is reviewing the information discussed. No decision regarding progression has been communicated at this stage. If your availability or contact details have changed, please let us know so we can keep your profile up to date.'");
  replace("body:'We are glad to have supported you through the recruitment process. We hope your new role brings meaningful opportunities, learning and growth.'", "body:'We are glad to have supported you through the recruitment process. We hope your new role brings meaningful opportunities, learning and growth. Please follow the hiring company’s onboarding instructions and contact its HR team for employment-related queries.'");
- replace("case 'selected':", `case 'mou': content=(${mouEmailContent.toString()})(data,{get,escapeHtml});break;\n        case 'offer_letter': content=(${offerLetterContent.toString()})(data,{get,escapeHtml});break;\n        case 'selected':`);
+ replace("case 'selected':", `case 'document_request': content=(${documentRequestContent.toString()})(data,{get,escapeHtml,documents:${JSON.stringify(documents)}});break;\n        case 'mou': content=(${mouEmailContent.toString()})(data,{get,escapeHtml});break;\n        case 'offer_letter': content=(${offerLetterContent.toString()})(data,{get,escapeHtml});break;\n        case 'selected':`);
  replace("if(get('companyName'))content.details=","if(!['offer_letter','mou'].includes(status)&&get('companyName'))content.details=");
  // Same validator is used by Copy and Gmail Send; no separate rendered body.
  replace('    function validate() {','    function originalValidate() {');
