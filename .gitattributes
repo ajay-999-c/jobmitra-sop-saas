@@ -20,3 +20,4 @@ src/jobmitra/templates/v12/mou-document.html -text
 src/jobmitra/templates/v12/mou.html text eol=lf
 src/jobmitra/static/ats_v2/mou-workspace.css text eol=lf
 scripts/build_mou.mjs text eol=lf
+src/jobmitra/modules/ats_v2/onboarding_v1*.sql text eol=lf

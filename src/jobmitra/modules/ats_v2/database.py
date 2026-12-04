@@ -136,6 +136,11 @@ def _check(connection: Connection, *, allow_v1: bool = False) -> bool:
             "SELECT version,definition_sha256,staff_schema FROM jd_workspace_versions"
         ).all() != [(1, hashlib.sha256(SQLITE_PATH.read_bytes()).hexdigest(), "main")]:
             raise RuntimeError("JD workspace extension manifest mismatch.")
+    if version == UNIFIED_SCHEMA_VERSION and ("table", "onboarding_versions") in objects:
+        from . import onboarding_store
+
+        expected = {**expected, **onboarding_store.sqlite_objects()}
+        onboarding_store.validate(connection)
     if objects != expected:
         raise RuntimeError("ATS V2 schema differs from its version. No migration was applied.")
     if connection.exec_driver_sql("PRAGMA quick_check").scalar_one() != "ok":

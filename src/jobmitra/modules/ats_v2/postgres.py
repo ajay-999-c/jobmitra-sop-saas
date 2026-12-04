@@ -117,9 +117,12 @@ def scoped_sql(statement, schema):
                 raise RuntimeError("V12 query attempted to leave its isolated development schema.")
         if previous == "." or tokens[i].startswith(("'", "%(", ":")):
             continue
+        from .onboarding_store import TABLES as ONBOARDING_TABLES
         from .workspace_store import OBJECTS
 
-        if word.strip('"') in TABLES | OBJECTS and previous in {
+        if word.strip('"') in TABLES | OBJECTS | ONBOARDING_TABLES | {
+            "v_payment_balances"
+        } and previous in {
             "from",
             "join",
             "into",
@@ -201,10 +204,14 @@ def validate_postgres(engine):
                 {"s": schema},
             ).scalars()
         )
-        from . import workspace_store
+        from . import onboarding_store, workspace_store
 
         extended = "jd_workspace_versions" in names
         extension_tables = {"jd_workspace_versions"} if extended else set()
+        onboarding = "onboarding_versions" in names
+        if onboarding:
+            onboarding_store.validate(conn)
+            extension_tables |= onboarding_store.TABLES
         if names - extension_tables != TABLES - {n for n in TABLES if n.startswith("v_")}:
             raise RuntimeError("V12 PostgreSQL table inventory mismatch.")
         if extended and conn.execute(
@@ -224,6 +231,8 @@ def validate_postgres(engine):
         )
         expected_triggers = {(t, "v12_guard_" + t) for t in names - extension_tables}
         expected_triggers |= {(t, "v12_no_truncate") for t in names - extension_tables}
+        if onboarding:
+            expected_triggers |= onboarding_store.postgres_triggers()
         if extended:
             expected_triggers |= {
                 ("job_descriptions", "workspace_recruiter_check"),
