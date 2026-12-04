@@ -365,6 +365,10 @@ def outcome(engine, job_id, link_id, data: Action, role):
     with nullcontext(engine) if isinstance(engine, Connection) else transaction(engine) as conn:
         link = linked(conn, job_id, link_id)
         if prior_request(conn, data.idempotency_key, digest):
+            if data.action == "JOIN" and link["selection_outcome"] == "JOINED_CONFIRMED":
+                from .payments import ensure_accounts
+
+                ensure_accounts(conn, link, role)
             return link
         job = one(conn, "job_descriptions", job_id)
         if data.expected_stage and link["stage_code"] != data.expected_stage:
@@ -473,6 +477,10 @@ def outcome(engine, job_id, link_id, data: Action, role):
         )
         # The coordinated V3 triggers append exactly one canonical outcome event.
         result = one(conn, "jd_candidates", link_id)
+        if data.action == "JOIN":
+            from .payments import ensure_accounts
+
+            ensure_accounts(conn, result, role)
         result.update(eligibility(conn, link["candidate_id"]))
         return result
 

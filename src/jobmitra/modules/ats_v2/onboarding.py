@@ -113,6 +113,7 @@ def state(engine, job_id, candidate_id):
         return {
             **ctx,
             "company_name": company,
+            "job_status": job["status"],
             "location": job.get("location") or "",
             "selection_outcome": link["selection_outcome"],
             "selected_on": link["selected_on"],

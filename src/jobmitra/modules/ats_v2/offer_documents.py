@@ -1,6 +1,7 @@
 """Immutable candidate/JD Offer PDFs in the existing private document store."""
 
 import hashlib
+import json
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -136,6 +137,37 @@ def upload(engine, job_id, candidate_id, data, role, root):
                 row, _ = read(conn, root, job_id, candidate_id, prior)
                 return row
             ctx = mou_documents.validate_context(conn, job_id, candidate_id, data.expected_context)
+            latest = (
+                conn.execute(
+                    text(
+                        "SELECT d.*,EXISTS(SELECT 1 FROM onboarding_document_actions a "
+                        "WHERE a.document_id=d.id) AS removed FROM onboarding_offer_documents d "
+                        "WHERE jd_candidate_id=:l "
+                        "ORDER BY version DESC LIMIT 1"
+                    ),
+                    {"l": ctx["jd_candidate_id"]},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                latest
+                and not latest["removed"]
+                and latest["filename"] == data.attachment.filename
+                and latest["pdf_size"] == len(blob)
+                and latest["pdf_sha256"] == hashlib.sha256(blob).hexdigest()
+            ):
+                # Verify the preserved bytes even for a retry with a fresh client request key.
+                found, _ = read(conn, root, job_id, candidate_id, latest["id"], sending=True)
+                request_receipts.record(
+                    conn,
+                    "offer-upload",
+                    payload,
+                    latest["id"],
+                    candidate_id=candidate_id,
+                    job_id=job_id,
+                )
+                return found
             version = conn.scalar(
                 text(
                     "SELECT coalesce(max(version),0)+1 FROM onboarding_offer_documents "
@@ -167,6 +199,25 @@ def upload(engine, job_id, candidate_id, data, role, root):
                     + ")"
                 ),
                 row,
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO recruitment_events(candidate_id,job_id,jd_candidate_id,"
+                    "event_type,payload_json) "
+                    "VALUES(:c,:j,:l,'OFFER_PDF_UPLOADED',:payload)"
+                ),
+                {
+                    "c": candidate_id,
+                    "j": job_id,
+                    "l": ctx["jd_candidate_id"],
+                    "payload": json.dumps(
+                        {
+                            **public(row),
+                            "actor_context": role,
+                            "summary": "Offer Letter PDF uploaded",
+                        }
+                    ),
+                },
             )
             request_receipts.record(
                 conn, "offer-upload", payload, row["id"], candidate_id=candidate_id, job_id=job_id

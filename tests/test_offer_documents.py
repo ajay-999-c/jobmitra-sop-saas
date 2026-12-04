@@ -197,3 +197,68 @@ def test_replacement_retains_old_bytes_and_tamper_fails_closed(offer):
         with patch.object(proposal_storage, "read", return_value=b"tampered synthetic file"):
             with pytest.raises(AtsError, match="checksum"):
                 docs.read(conn, root, ctx["job_id"], ctx["candidate_id"], new["id"])
+
+
+def test_fresh_request_key_retry_preserves_one_version_and_one_upload_activity(offer):
+    engine, _, ctx, draft = offer
+    row, expected, root = save(offer)
+    upload = docs.Upload(
+        idempotency_key=uuid4(),
+        expected_context=expected,
+        attachment=draft.attachment,
+        reviewed=True,
+    )
+    token = set_key(str(upload.idempotency_key))
+    try:
+        again = docs.upload(
+            engine, ctx["job_id"], ctx["candidate_id"], upload, "LOCAL_DEVELOPMENT", root
+        )
+    finally:
+        request_key.reset(token)
+    assert again == row
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM onboarding_offer_documents")) == 1
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT count(*) FROM recruitment_events WHERE event_type='OFFER_PDF_UPLOADED'"
+                )
+            )
+            == 1
+        )
+
+
+def test_reupload_of_removed_bytes_creates_new_preserved_version(offer):
+    engine, _, ctx, draft = offer
+    row, expected, root = save(offer)
+    invoke(
+        docs.remove,
+        engine,
+        ctx,
+        docs.Remove(
+            idempotency_key=uuid4(),
+            expected_context=expected,
+            confirmed=True,
+            note="Synthetic wrong active draft",
+        ),
+        row["id"],
+    )
+    upload = docs.Upload(
+        idempotency_key=uuid4(),
+        expected_context=expected,
+        attachment=draft.attachment,
+        reviewed=True,
+    )
+    token = set_key(str(upload.idempotency_key))
+    try:
+        restored = docs.upload(
+            engine, ctx["job_id"], ctx["candidate_id"], upload, "LOCAL_DEVELOPMENT", root
+        )
+    finally:
+        request_key.reset(token)
+    assert restored["version"] == 2 and restored["id"] != row["id"]
+    with engine.connect() as conn:
+        assert (
+            docs.read(conn, root, ctx["job_id"], ctx["candidate_id"], row["id"])[1]
+            == docs.read(conn, root, ctx["job_id"], ctx["candidate_id"], restored["id"])[1]
+        )

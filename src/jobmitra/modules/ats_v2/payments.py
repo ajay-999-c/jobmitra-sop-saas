@@ -1,11 +1,12 @@
 """Exact-money, append-only placement ledgers. Never infer fees or move candidates."""
 
+import hashlib
 import json
 import re
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
@@ -487,4 +488,136 @@ def history(engine, obligation_id):
             "balance": public(state),
             "terms": [safe(r) for r in terms],
             "transactions": [safe(r) for r in receipts],
+        }
+
+
+def ensure_accounts(conn, link, role):
+    """Called inside the joining/backfill transaction; no amounts or receipts invented."""
+    if not onboarding_store.installed(conn):
+        return 0  # Pre-extension joining remains compatible; ledger APIs report migration required.
+    if (
+        link["selection_outcome"] != "JOINED_CONFIRMED"
+        or not link["joined_on"]
+        or not link["joining_confirmed_at_utc"]
+    ):
+        raise AtsError("Payment accounts require a confirmed placement.", 409)
+    created = 0
+    for payer in ("CANDIDATE", "COMPANY"):
+        payload = {
+            "jd_candidate_id": link["id"],
+            "candidate_id": link["candidate_id"],
+            "job_id": link["job_id"],
+            "joined_on": link["joined_on"],
+            "payer": payer,
+        }
+        key = str(
+            uuid5(
+                NAMESPACE_URL, "jobmitra:placement-payment-account:" + str(link["id"]) + ":" + payer
+            )
+        )
+        result = conn.execute(
+            text(
+                "INSERT INTO payment_obligations(id,jd_candidate_id,payer,created_at,actor_context,"
+                "request_key,request_hash) VALUES(:id,:link,:payer,:at,:actor,:key,:hash) "
+                "ON CONFLICT(jd_candidate_id,payer) DO NOTHING"
+            ),
+            {
+                "id": key,
+                "link": link["id"],
+                "payer": payer,
+                "at": utc_now(),
+                "actor": role,
+                "key": key,
+                "hash": request_receipts.digest("placement-payment-account", payload),
+            },
+        )
+        if result.rowcount:
+            created += 1
+            audit(
+                conn,
+                link,
+                "PAYMENT_ACCOUNT_OPENED",
+                role,
+                {**payload, "obligation_id": key, "amount_confirmed": False},
+            )
+    return created
+
+
+def account_plan(conn):
+    installed = onboarding_store.installed(conn)
+    joined = (
+        conn.execute(
+            text(
+                "SELECT l.id,l.candidate_id,l.job_id,j.company_id,l.joined_on "
+                "FROM jd_candidates l JOIN job_descriptions j ON j.id=l.job_id "
+                "WHERE l.selection_outcome='JOINED_CONFIRMED' AND l.joined_on IS NOT NULL "
+                "AND l.joining_confirmed_at_utc IS NOT NULL ORDER BY l.id"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    existing = (
+        set(conn.execute(text("SELECT jd_candidate_id,payer FROM payment_obligations")).all())
+        if installed
+        else set()
+    )
+    missing = [
+        {**dict(row), "payer": payer}
+        for row in joined
+        for payer in ("CANDIDATE", "COMPANY")
+        if (row["id"], payer) not in existing
+    ]
+    return {
+        "migration_required": not installed,
+        "confirmed_placements": len(joined),
+        "missing_accounts": len(missing),
+        "items": missing,
+    }
+
+
+def _business_fingerprints(conn, last_event):
+    from .database import CORE_TABLES
+
+    result = {}
+    for name in sorted(CORE_TABLES):
+        rows = conn.execute(
+            text(
+                "SELECT * FROM "
+                + name
+                + (" WHERE id<=:last" if name == "recruitment_events" else "")
+            ),
+            {"last": last_event},
+        ).mappings()
+        values = sorted(json.dumps(dict(row), sort_keys=True, default=str) for row in rows)
+        result[name] = {
+            "count": len(values),
+            "sha256": hashlib.sha256(json.dumps(values).encode()).hexdigest(),
+        }
+    return result
+
+
+def reconcile_accounts(engine, role, *, apply=False):
+    if not apply:
+        with engine.connect() as conn:
+            return account_plan(conn)
+    with transaction(engine) as conn:
+        onboarding_store.require(conn)
+        last = conn.scalar(text("SELECT coalesce(max(id),0) FROM recruitment_events"))
+        before = _business_fingerprints(conn, last)
+        plan = account_plan(conn)
+        created = 0
+        for link_id in sorted({row["id"] for row in plan["items"]}):
+            created += ensure_accounts(conn, one(conn, "jd_candidates", link_id), role)
+        after = _business_fingerprints(conn, last)
+        if before != after:
+            raise RuntimeError("Reconciliation changed an existing business record; rolled back.")
+        remaining = account_plan(conn)
+        if remaining["missing_accounts"]:
+            raise RuntimeError("Payment account reconciliation incomplete; rolled back.")
+        return {
+            "created_accounts": created,
+            "skipped_accounts": plan["confirmed_placements"] * 2 - created,
+            "original_business_records_preserved": True,
+            "remaining_missing": 0,
         }

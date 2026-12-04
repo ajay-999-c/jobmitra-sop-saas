@@ -120,3 +120,102 @@ the extension and all newly recorded history. Roll back application presentation
 an extension-aware checkpoint rather than dropping tables. Do not automatically
 downgrade, truncate or restore over the active database. Stop and review any
 post-commit validation failure before restarting writers.
+
+## Office investigation and reconciliation follow-up — 4 December 2026
+
+The actual office application on port 8000 and its PostgreSQL adapter were checked,
+not a substitute dataset. Both new payment endpoints returned 503 with the explicit
+onboarding/payment migration requirement. All six extension tables and
+`v_payment_balances` were absent. Base V3 and JD workspace manifests passed;
+CONNECT, schema USAGE/CREATE and existing-table read/write permissions passed.
+There were no unvalidated constraints or orphaned confirmed placement relationships.
+The older company placement register still existed; it is not the new monetary
+ledger. No candidate-only query omission was established. Both ledgers use the
+same confirmed-membership query, with a separate payer discriminator.
+
+Read-only source counts were 361 candidates, 150 companies, 20 JDs, 156 memberships
+and 1,769 recruitment events, including eight confirmed placements. Counts can
+change with normal office use; recalculate during maintenance. Runtime PostgreSQL
+SQL scoping and JSON compatibility passed. No SQLite initialization was attempted.
+Native NSSM log files were not accessible from the Mac; the confirmed evidence is
+the actual HTTP responses, database catalog and application queries, not an
+invented Windows traceback.
+
+Offer history's migration error previously replaced the entire upload/composer
+card. Controls now remain visible with the specific failure and are disabled until
+the required schema is available. Upload, replace, view, download and composition
+reuse the existing protected PDF store and candidate-only attachment workflow.
+Uploads append a JD/candidate activity, preserve every version, and verify/reuse an
+identical active file when a client retries with a new request key. Removed versions
+remain historical; re-upload creates a new version. Gmail acceptance and uncertain
+send protection are unchanged.
+
+Onboarding completion still means saved accepted communication or actual confirmed
+joining, not merely opening a step or clicking Continue. Live history refresh now
+updates green styling, checkmarks and accessible current-state attributes together.
+Not Joined and Cancelled have distinct closure states. Missing historical email
+facts remain incomplete, including for already joined candidates.
+
+### Separate, idempotent empty-account backfill
+
+`scripts/reconcile_payment_accounts.py` defaults to read-only planning and can be
+used before the extension is installed. Approved apply requires the extension,
+exact configured target, maintenance opt-in and a verified fresh complete backup.
+It uses one short transaction and the existing schema-specific writer lock. It
+inserts only absent candidate/company account identities for confirmed placements,
+plus immutable account-opened audit entries. Existing business-field fingerprints
+are compared before commit. Any failure rolls this transaction back.
+
+Membership is the canonical placement link; candidate, JD, company and joining date
+are resolved through existing foreign keys, not duplicated into another master.
+Unique `(jd_candidate_id,payer)` and stable UUIDs prevent duplicate accounts. Existing
+terms, receipts and accounts are never replaced. Not Joined/Cancelled/unconfirmed
+memberships are excluded. Future joining opens both accounts inside the joining
+transaction when the extension exists; pre-extension joining remains compatible.
+
+No approved rule supplies automatic candidate fees or contractual due dates.
+Accounts therefore start at **Amount / terms not confirmed**, without fabricated
+amounts, deadlines or receipts. Employees must confirm applicable terms using the
+existing setup workflow. Company invoice eligibility remains joining +30 days;
+invoice generation remains on hold. Recording payments is unavailable until terms
+exist, even when an empty account has already been created.
+
+Read-only plan on Windows, using the actual service ENV:
+
+```powershell
+uv run --no-sync python scripts/reconcile_payment_accounts.py --env-file .env --expected-host 192.168.1.51 --expected-database jobmitra_dev --expected-schema jobmitra_v12_dev_20261123_integration
+if ($LASTEXITCODE -ne 0) { throw 'Payment reconciliation preflight failed' }
+```
+
+During **separately approved maintenance**, run the existing migration command
+above first. Before `Start-Service`, use the same fresh `$backup` and `$sha`:
+
+```powershell
+uv run --no-sync python scripts/reconcile_payment_accounts.py --env-file .env --expected-host 192.168.1.51 --expected-database jobmitra_dev --expected-schema jobmitra_v12_dev_20261123_integration --apply --approved-maintenance --backup $backup --backup-sha256 $sha
+if ($LASTEXITCODE -ne 0) { throw 'Backfill stopped; inspect result before restart' }
+uv run --no-sync python scripts/reconcile_payment_accounts.py --env-file .env --expected-host 192.168.1.51 --expected-database jobmitra_dev --expected-schema jobmitra_v12_dev_20261123_integration
+if ($LASTEXITCODE -ne 0) { throw 'Final reconciliation failed; do not restart' }
+```
+
+DDL installation and backfill are **two explicit transactions**. Backfill does not
+commit the migration transaction or run DDL. If backfill fails, retain the additive
+extension and retry after investigation; do not drop tables or restore over office
+data. Require `remaining_missing=0`, then validate both ledgers and Offer history
+with read-only requests before returning the service to employees.
+
+### Fresh-backup rehearsal result
+
+A new full office archive was checksum-verified, completely read, and restored into
+a new private Mac PostgreSQL database. Rollback, successful installation, repeated
+installation, original counts/IDs/all-field comparison over 100 pre-existing tables,
+trigger/constraint inventory and application validation passed again. Backfill
+created 16 empty accounts for eight placements; repeat created zero and skipped 16.
+Both ledgers returned all eight placements. Terms and receipt counts remained zero.
+Original business-field fingerprints remained unchanged; only the declared
+account-opened events were appended. This is a restored-copy rehearsal, not a claim
+that the office extension has been installed. The office received no writes.
+
+The archive was captured while office writers were active. It is a consistent
+rehearsal source, **not** the final maintenance backup. Pause all writers and take
+another verified backup before any approved office migration/backfill. Native
+Windows upload and post-migration office workflow verification remain required.
