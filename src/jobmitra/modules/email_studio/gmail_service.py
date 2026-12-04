@@ -383,7 +383,13 @@ def message(settings, data, reference, *, recipient=None, recipients=None):
             disposition="inline",
         )
     if attachment:
-        source = data._mou_attachment if data.template_id == "mou" else data.attachment
+        source = (
+            data._mou_attachment
+            if data.template_id == "mou"
+            else data._offer_attachment
+            if getattr(data, "offer_document_id", None)
+            else data.attachment
+        )
         blob, mime = source.checked
         maintype, subtype = mime.split("/", 1)
         result.add_attachment(
@@ -509,6 +515,8 @@ def fingerprint(data, *, mode="test"):
         body["attachment"] = data.attachment.metadata()
     if getattr(data, "mou_document_id", None) is None:
         body.pop("mou_document_id", None)
+    if getattr(data, "offer_document_id", None) is None:
+        body.pop("offer_document_id", None)
     if data.communication is None:
         body.pop("communication", None)
     elif "communication" in body:

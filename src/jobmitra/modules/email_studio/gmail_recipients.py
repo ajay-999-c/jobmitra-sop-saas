@@ -153,7 +153,44 @@ def finalize(conn, settings, data):
             filename=row["filename"],
             file_base64=base64.b64encode(blob).decode("ascii"),
         )
+    if data.offer_document_id:
+        import base64
+
+        from jobmitra.modules.ats_v2 import mou_documents, offer_documents
+
+        from .offer_attachments import OfferAttachment
+
+        if (
+            data.template_id != "offer_letter"
+            or not data.job_id
+            or data.attachment
+            or data.mou_document_id
+        ):
+            raise AtsError("Saved Offer PDFs require their canonical Offer Letter context.")
+        row, blob = offer_documents.read(
+            conn,
+            mou_documents.ready(settings),
+            data.job_id,
+            data.candidate_id,
+            data.offer_document_id,
+            sending=True,
+        )
+        data._offer_attachment = OfferAttachment(
+            candidate_id=data.candidate_id,
+            job_id=data.job_id,
+            filename=row["filename"],
+            file_base64=base64.b64encode(blob).decode("ascii"),
+        )
     attachment = for_draft(data)
+    if data.template_id == "offer_letter" and (
+        len(data.recipients or []) != 1
+        or data.recipients[0].type != "TO"
+        or data.recipients[0].source != "candidate"
+        or data.recipients[0].email != gmail.address(ctx["candidate_email"])
+    ):
+        raise AtsError(
+            "Offer Letter must be sent exclusively to the selected candidate's registered email."
+        )
     if data.template_id in {"offer_letter", "document_request"}:
         if not ctx["jd_candidate_id"]:
             raise AtsError("Select the candidate's JD before preparing an offer letter.")

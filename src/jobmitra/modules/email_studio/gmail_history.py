@@ -72,6 +72,8 @@ class SendInput(BaseModel):
     acknowledge_recipient_risk: bool = False
     context_fields: dict[str, str] = Field(default_factory=dict, max_length=8)
     attachment: OfferAttachment | None = None
+    offer_document_id: UUID | None = None
+    _offer_attachment: OfferAttachment | None = PrivateAttr(default=None)
     mou_document_id: UUID | None = None
     _mou_attachment: OfferAttachment | None = PrivateAttr(default=None)
 
@@ -242,7 +244,11 @@ def review(engine, settings, data):
         "recipients": recipients,
         "warnings": warnings,
         "review_digest": digest,
-        **({"attachment": for_draft(data)} if data.attachment or data.mou_document_id else {}),
+        **(
+            {"attachment": for_draft(data)}
+            if data.attachment or data.mou_document_id or data.offer_document_id
+            else {}
+        ),
     }
 
 
@@ -287,7 +293,7 @@ def dispatch(engine, settings, data):
                 return public(child)
         elif previous:
             return public(previous)
-        if data.template_id == "mou" and not data.resend_of:
+        if (data.mou_document_id or data.offer_document_id) and not data.resend_of:
             # Editing the subject/body or allocating a fresh request key must not
             # resend the same immutable contract after acceptance/unknown outcome.
             prior_document = next(
@@ -296,7 +302,8 @@ def dispatch(engine, settings, data):
                     for e in reversed(entries)
                     if e["candidate_id"] == data.candidate_id
                     and e["job_id"] == data.job_id
-                    and e.get("attachment", {}).get("document_id") == str(data.mou_document_id)
+                    and e.get("attachment", {}).get("document_id")
+                    == str(data.mou_document_id or data.offer_document_id)
                 ),
                 None,
             )
@@ -354,7 +361,11 @@ def dispatch(engine, settings, data):
                 if data.communication
                 else None,
             )
-        if data.attachment is not None or data.mou_document_id is not None:
+        if (
+            data.attachment is not None
+            or data.mou_document_id is not None
+            or data.offer_document_id is not None
+        ):
             entry["attachment"] = for_draft(data)
         _append(conn, ATTEMPT, entry)
     # The claim is committed even if the process dies or the client disconnects.

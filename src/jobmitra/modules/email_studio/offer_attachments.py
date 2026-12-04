@@ -88,6 +88,16 @@ class OfferAttachment(BaseModel):
 
 def for_draft(data):
     attachment = getattr(data, "attachment", None)
+    if getattr(data, "offer_document_id", None) is not None:
+        resolved = getattr(data, "_offer_attachment", None)
+        if (
+            data.template_id != "offer_letter"
+            or attachment is not None
+            or resolved is None
+            or getattr(data, "mou_document_id", None)
+        ):
+            raise AtsError("Choose and review a saved Offer Letter PDF.")
+        return {**resolved.metadata(), "document_id": str(data.offer_document_id)}
     if getattr(data, "template_id", None) == "mou":
         resolved = getattr(data, "_mou_attachment", None)
         if attachment is not None or not getattr(data, "mou_document_id", None) or resolved is None:

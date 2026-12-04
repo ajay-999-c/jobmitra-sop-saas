@@ -12,6 +12,9 @@ export function offerFileError(file){
 }
 export function installOfferLetterControls(doc,context){
  const select=doc.getElementById('candidateStatus'),option=doc.createElement('option');option.value='offer_letter';option.textContent='Offer Letter · Attachment required';select.querySelector('option[value="offer_received"]').before(option);
+ if(context?.offerDocument){
+  const item=context.offerDocument,box=doc.createElement('section');box.className='draft-recipients';box.id='offerAttachmentSection';const refresh=()=>{box.hidden=select.value!=='offer_letter';box.textContent='Attached saved PDF: '+item.filename+' · '+item.size.toLocaleString()+' bytes · Version '+item.version;};doc.querySelector('.preview-top').after(box);select.addEventListener('change',refresh);doc.defaultView.JobmitraOfferDocument=()=>select.value==='offer_letter'?item.id:null;doc.defaultView.JobmitraOfferAttachmentError=()=>'';refresh();return {refresh};
+ }
  const box=doc.createElement('section');box.id='offerAttachmentSection';box.className='draft-recipients';box.hidden=true;
  box.innerHTML='<label for="offerLetterFile"><strong>Offer Letter attachment</strong> · PDF / DOCX · up to 5 MB</label><input id="offerLetterFile" type="file" accept=".pdf,.docx"><p id="offerAttachmentStatus" role="status">Select the authoritative offer document before sending.</p><button id="removeOfferAttachment" type="button" class="secondary-btn compact-btn" hidden>Remove attachment</button><p>Copy Email copies text only. Attach the document separately when sending manually.</p>';
  doc.querySelector('.preview-top').after(box);
