@@ -137,6 +137,12 @@ def public(row, today=None):
             result[key] = str(result[key]) if result[key] is not None else None
     if row.get("joined_on"):
         joined = date.fromisoformat(row["joined_on"])
+        warnings = []
+        if row.get("due_on") and row["due_on"] < row["joined_on"]:
+            warnings.append("Agreed due date predates joining; original terms preserved.")
+        if row.get("first_payment_on") and row["first_payment_on"] < row["joined_on"]:
+            warnings.append("Historical payment predates joining; original receipts preserved.")
+        result["joining_date_conflicts"] = warnings
         result.update(
             days_since_joining=(today - joined).days,
             invoice_eligibility_on=(joined + timedelta(days=30)).isoformat(),
@@ -148,7 +154,8 @@ def public(row, today=None):
 BASE = """SELECT l.id AS jd_candidate_id,l.candidate_id,l.job_id,l.joined_on,
  c.full_name AS candidate_name,j.title AS job_title,j.company_id,co.company_name,
  o.id AS obligation_id,b.revision,b.amount_paise,b.received_paise,b.outstanding_paise,
- b.due_on,b.terms
+ b.due_on,b.terms,(SELECT min(t.payment_on) FROM payment_transactions t
+ WHERE t.obligation_id=o.id) AS first_payment_on
  FROM jd_candidates l JOIN candidates c ON c.id=l.candidate_id
  JOIN job_descriptions j ON j.id=l.job_id JOIN companies co ON co.id=j.company_id
  LEFT JOIN payment_obligations o ON o.jd_candidate_id=l.id AND o.payer=:payer

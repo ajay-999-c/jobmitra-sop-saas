@@ -27,6 +27,7 @@ from .candidate_schemas import SearchParams
 from .common import AtsError, event_record, one
 from .database import insert_result, transaction
 from .jd_dashboard import Filters as JDDashboardFilters
+from .joining_date_router import router as joining_date_router
 from .mou_router import router as mou_router
 from .onboarding_router import router as onboarding_router
 from .parsed_router import router as parsed_router
@@ -41,6 +42,7 @@ from .unified_router import Store
 router = APIRouter(prefix="/approved", route_class=AtsRoute)
 router.include_router(proposal_pdf_router)
 router.include_router(mou_router)
+router.include_router(joining_date_router)
 router.include_router(onboarding_router)
 router.include_router(payment_router)
 router.include_router(profile_router)

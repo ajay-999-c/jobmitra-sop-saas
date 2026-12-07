@@ -121,7 +121,8 @@ def scoped_sql(statement, schema):
         from .workspace_store import OBJECTS
 
         if word.strip('"') in TABLES | OBJECTS | ONBOARDING_TABLES | {
-            "v_payment_balances"
+            "v_payment_balances",
+            "joining_date_versions",
         } and previous in {
             "from",
             "join",
@@ -204,7 +205,7 @@ def validate_postgres(engine):
                 {"s": schema},
             ).scalars()
         )
-        from . import onboarding_store, workspace_store
+        from . import joining_date_store, onboarding_store, workspace_store
 
         extended = "jd_workspace_versions" in names
         extension_tables = {"jd_workspace_versions"} if extended else set()
@@ -212,6 +213,10 @@ def validate_postgres(engine):
         if onboarding:
             onboarding_store.validate(conn)
             extension_tables |= onboarding_store.TABLES
+        joining = joining_date_store.TABLE in names
+        if joining:
+            joining_date_store.validate(conn)
+            extension_tables.add(joining_date_store.TABLE)
         if names - extension_tables != TABLES - {n for n in TABLES if n.startswith("v_")}:
             raise RuntimeError("V12 PostgreSQL table inventory mismatch.")
         if extended and conn.execute(
@@ -231,6 +236,8 @@ def validate_postgres(engine):
         )
         expected_triggers = {(t, "v12_guard_" + t) for t in names - extension_tables}
         expected_triggers |= {(t, "v12_no_truncate") for t in names - extension_tables}
+        if joining:
+            expected_triggers |= joining_date_store.TRIGGERS
         if onboarding:
             expected_triggers |= onboarding_store.postgres_triggers()
         if extended:

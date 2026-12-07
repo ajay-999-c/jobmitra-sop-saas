@@ -56,14 +56,16 @@ class Recipient(BaseModel):
 def snapshot(conn, settings, candidate_id, job_id=None):
     candidate = one(conn, "candidates", candidate_id)
     job, company, link, contacts = {}, {}, None, []
+    joined_on = None
     if job_id:
         job = one(conn, "job_descriptions", job_id)
         link = conn.execute(
-            text("SELECT id FROM jd_candidates WHERE job_id=:j AND candidate_id=:c"),
+            text("SELECT id,joined_on FROM jd_candidates WHERE job_id=:j AND candidate_id=:c"),
             {"j": job_id, "c": candidate_id},
-        ).scalar_one_or_none()
+        ).first()
         if link is None:
             raise AtsError("Candidate must belong to the explicitly selected JD.", 409)
+        link, joined_on = link
         row = (
             conn.execute(text("SELECT * FROM companies WHERE id=:id"), {"id": job["company_id"]})
             .mappings()
@@ -103,6 +105,7 @@ def snapshot(conn, settings, candidate_id, job_id=None):
         or "",
         "contacts": contacts,
         "jd_candidate_id": link,
+        "joined_on": joined_on,
         "mode": settings.gmail_mode,
     }
     result["draft_context"] = digest(result)

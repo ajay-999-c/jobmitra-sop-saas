@@ -37,7 +37,17 @@ export async function bindGmailSend(frame,context,{createEditor=createRecipientE
  const eligible=()=>supported()&&context?.candidateId&&(!context.candidates||context.candidates.length===1)&&snapshot&&editor&&!editor.error()&&!doc.defaultView.JobmitraEmailContextPending&&!doc.defaultView.JobmitraOfferAttachmentError?.()&&!doc.defaultView.JobmitraMouError?.();
  const update=()=>{button.disabled=busy||!!last||uncertain||!connection?.enabled||!eligible();button.hidden=!supported();resend.disabled=busy||!connection?.enabled||!eligible();resend.style.display=!last||last.status==='Sending'||!eligible()?'none':'';};
  state.textContent='Checking Gmail connection…';update();
- doc.getElementById('candidateStatus').addEventListener('change',()=>{editor?.selectTemplate(doc.getElementById('candidateStatus').value);update();});doc.addEventListener('input',update);doc.addEventListener('change',update);doc.addEventListener('jobmitra-context-ready',update);doc.addEventListener('jobmitra-attachment-change',update);
+ doc.getElementById('candidateStatus').addEventListener('change',()=>{editor?.selectTemplate(doc.getElementById('candidateStatus').value);update();});doc.addEventListener('input',update);doc.addEventListener('change',update);doc.addEventListener('jobmitra-context-ready',()=>{
+  if(!snapshot||String(snapshot.joined_on||'')===String(context?.joiningDate||'')){update();return;}
+  // A reviewed date correction invalidates the old server-side draft fingerprint.
+  // Refresh authorization context without discarding manually edited recipients.
+  const prior=snapshot;doc.defaultView.JobmitraEmailContextPending=true;update();
+  void gmailRequest('email-draft-context/'+encodeURIComponent(context.candidateId)+(context.jobId?'?job_id='+encodeURIComponent(context.jobId):''),null,'/api/v12/').then(fresh=>{
+   if(!current()||snapshot!==prior)return;
+   if(String(fresh.candidate_id)!==String(context.candidateId)||String(fresh.job_id||'')!==String(context.jobId||'')||String(fresh.company_id||'')!==String(context.companyId||'')||String(fresh.joined_on||'')!==String(context.joiningDate||''))throw Error('Candidate details changed. Reopen this draft.');
+   snapshot=fresh;doc.defaultView.JobmitraEmailContextPending=false;update();
+  }).catch(error=>{if(current())result.textContent=error.message+' Reload candidate details before sending.';});
+ });doc.addEventListener('jobmitra-attachment-change',update);
  // Recipients are part of draft preparation, including manual Copy Email.
  // Gmail availability must never hide editing controls or authorize a send.
  try{
