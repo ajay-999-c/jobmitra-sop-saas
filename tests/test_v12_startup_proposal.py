@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
+from email_response_helpers import assert_approved_email_response
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from test_approved_v12 import client as client
@@ -47,13 +48,13 @@ def test_v12_root_overview_and_all_direct_workspaces_without_postgres(client, st
     for route in ["/", "/overview"]:
         response = client.get(route, follow_redirects=False)
         assert response.status_code == 303
-        assert response.headers["location"] == "/workspace-v12/companies"
+        assert response.headers["location"] == "/workspace-v12/jobs"
     for section in ["companies", "candidates", "jobs", "email"]:
         response = client.get("/workspace-v12/" + section)
         assert response.status_code == 200
         assert f'data-section="{section}"' in response.text
         assert "/static/ats-v2/approved.mjs" in response.text
-    assert client.get("/email/proposal").content == PROPOSAL_FILE.read_bytes()
+    assert_approved_email_response(client.get("/email/proposal"), PROPOSAL_FILE)
     assert client.get("/api/ats-v2/candidates").status_code == 200
     assert snapshot(store[0]) == before
 
@@ -82,7 +83,7 @@ def test_v12_incompatible_v2_never_migrates_or_falls_back(v2):
         for route in ["/", "/overview"]:
             response = c.get(route, follow_redirects=False)
             assert response.status_code == 303
-            assert response.headers["location"] == "/workspace-v12/companies"
+            assert response.headers["location"] == "/workspace-v12/jobs"
         for section in ["companies", "candidates", "jobs", "email"]:
             assert c.get("/workspace-v12/" + section).status_code == 503
     assert snapshot(v2[0]) == before
@@ -151,7 +152,7 @@ def test_proposal_context_and_studio_are_read_only_preserve_original_composers(c
     )
     assert b"21 days' salary" in source and b"30 days' salary" in source
     assert b'value="6"' in source and b'value="8.33"' in source
-    assert client.get("/email/proposal").content == PROPOSAL_FILE.read_bytes()
+    assert_approved_email_response(client.get("/email/proposal"), PROPOSAL_FILE)
     assert snapshot(store[0]) == before
     with store[0].connect() as c:
         assert c.scalar(text("SELECT count(*) FROM company_audit_events")) == audits

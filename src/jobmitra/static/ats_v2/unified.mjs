@@ -1,4 +1,5 @@
 import {uuid} from './crypto.mjs';
+import {copyEmailContent} from './email-clipboard.mjs';
 import {$,$$,api,save,esc,field,dialog,notice,error,bindErrors} from './shared.mjs';
 
 export const unified=Boolean(document.body.dataset.unifiedV12!==undefined);
@@ -45,7 +46,7 @@ async function showEmail(candidate,job,audience='CANDIDATE',contact=null){
   for(const [button,input] of [['recipient','recipient'],['subject','subject'],['body','body']]){
     $('#v12-copy-'+button).onclick=bindErrors(async()=>{
       const node=$('#v12-email-'+input);if(!node.value.trim()||!node.checkValidity())throw Error('Enter a valid '+input+' before copying.');
-      await navigator.clipboard.writeText(node.value);notice('Copied. No email was sent.');
+      if(!await copyEmailContent(document,null,node.value))throw Error('Copy failed. The clipboard may still contain earlier content. Select this field and copy manually.');notice('Copied '+input+' only. No email was sent.');
     });
   }
   if($('#v12-full-studio'))$('#v12-full-studio').onclick=()=>{

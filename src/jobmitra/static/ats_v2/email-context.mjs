@@ -17,7 +17,7 @@ export function contextualEmailDocument(html){
  const companyRecipient=()=>window.JobmitraDraftRecipients?.().find(r=>r.type==='TO')?.name||companyContactOptions.find(c=>c.email.toLowerCase()===get('recipientEmail').toLowerCase())?.name||(integratedContext.companyEmail?.toLowerCase()===get('recipientEmail').toLowerCase()?integratedContext.companyContactName:'')||'Hiring Team';`);
  replace('window.JobmitraEmailStudio=Object.freeze({setContext:applyStudioContext});',`window.JobmitraEmailStudio=Object.freeze({setContext:applyStudioContext,refreshContext:ctx=>{
       integratedContext={...integratedContext,...ctx};
-      for(const [id,key] of Object.entries({candidateName:'candidateName',jobPosition:'jobTitle',companyName:'companyName',jobLocation:'location'}))if(ctx[key]||id==='companyName')$(id).value=ctx[key]||'';
+      for(const [id,key] of Object.entries({candidateName:'candidateName',jobPosition:'jobTitle',companyName:'companyName',jobLocation:'location'}))if(Object.hasOwn(ctx,key))$(id).value=ctx[key]||'';
       $('submissionContact').value=ctx.companyContactName||'';
       setCompanyContactOptions(ctx.companyContacts||[]);build();
     }});`);

@@ -1,9 +1,10 @@
-"""Verbatim Email responses and navigation, with database connections forbidden."""
+"""Approved email design, shared clipboard behavior and no database connections."""
 
 import hashlib
 from unittest.mock import Mock
 
 import pytest
+from email_response_helpers import assert_approved_email_response
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -53,8 +54,8 @@ def test_original_bytes_unchanged_and_get_only(client, route, path):
     original = path.read_bytes()
     response = client.get(route)
     assert response.status_code == 200
-    assert response.content == original
-    assert hashlib.sha256(response.content).digest() == hashlib.sha256(original).digest()
+    assert_approved_email_response(response, path)
+    assert hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(original).digest()
     assert response.headers["content-type"].startswith("text/html")
     assert "attachment" not in response.headers.get("content-disposition", "")
     assert "content-security-policy" not in response.headers  # Do not alter original behavior.
@@ -128,3 +129,33 @@ def test_final_company_proposal_contract(client):
     assert "Approval requested" not in html
     for identity in ("clientName", "downloadProposal", "copySubject", "copyEmail", "emailBody"):
         assert f'id="{identity}"' in html
+
+
+def test_clipboard_adapter_preserves_utf8_crlf_and_embedded_download_html(tmp_path):
+    from jobmitra.modules.email_studio.router import copy_document
+
+    source = (
+        "<html><body><p>मराठी · ₹ · résumé</p>\r\n<script>\r\n"
+        "function validate(){return true;}\r\n"
+        "async function copyEmail(){}\r\nconst download='<html><body>Body</body></html>';"
+        "\r\n</script></body></html>"
+    )
+    path = tmp_path / "utf8.html"
+    path.write_bytes(source.encode("utf-8"))
+    rendered = copy_document(path)
+    assert rendered.count('src="/static/ats-v2/standalone-email-copy.mjs"') == 1
+    assert "const download='<html><body>Body</body></html>';" in rendered
+    assert "मराठी · ₹ · résumé" in rendered
+    assert rendered.index('src="/static/ats-v2/standalone-email-copy.mjs"') > rendered.index(
+        "</script>"
+    )
+    assert path.read_bytes() == source.encode("utf-8")
+
+
+def test_missing_copy_boundary_fails_closed_without_modifying_source(tmp_path):
+    from jobmitra.modules.email_studio.router import copy_document
+
+    path = tmp_path / "unexpected.html"
+    path.write_text("<html><body>Unexpected document</body></html>", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="integration boundary missing"):
+        copy_document(path)

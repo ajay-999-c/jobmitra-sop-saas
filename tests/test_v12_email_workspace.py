@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from email_response_helpers import assert_approved_email_response
 from test_v12_postgres_backend import snapshot
 
 pytest_plugins = ["test_v12_creation_failures"]
@@ -26,7 +27,7 @@ def test_office_email_workspace_and_all_manual_tools_are_read_only(office, pg_st
         ("/email/updates", "Jobmitra_Email_Studio_Final_Management_Confirmed.html"),
         ("/email/submission", "Jobmitra_candidate_submission_final (1).html"),
     ]:
-        assert office.get(route).content == (ROOT / name).read_bytes()
+        assert_approved_email_response(office.get(route), ROOT / name)
     assert snapshot(pg_store[0][0]) == before
 
 

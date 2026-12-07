@@ -67,7 +67,7 @@ from email.parser import BytesParser
 from jobmitra.modules.email_studio.gmail_service import message,approved_logo
 rows=[]
 for d in json.load(sys.stdin):
- raw=message(SimpleNamespace(gmail_sender='sender@example.test',gmail_mode='live'),SimpleNamespace(**d),uuid4(),recipient='synthetic@example.test')
+ raw=message(SimpleNamespace(gmail_sender='sender@example.test',gmail_mode='live'),SimpleNamespace(template_id='custom_round',**d),uuid4(),recipient='synthetic@example.test')
  m=BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(raw))
  rows.append({'html':m.get_body(preferencelist=('html',)).get_content(),'plain':m.get_body(preferencelist=('plain',)).get_content(),'subject':str(m['Subject'])})
 print(json.dumps({'rows':rows,'logo':approved_logo()}))`;

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from email_response_helpers import assert_approved_email_response
 from fastapi.testclient import TestClient
 
 from jobmitra.core.config import Settings
@@ -291,8 +292,8 @@ def test_existing_email_stages_stay_unchanged(workspace):
     assert client.get("/email").status_code == 200
     from jobmitra.modules.email_studio.router import SUBMISSION_FILE, UPDATES_FILE
 
-    assert client.get("/email/updates").content == UPDATES_FILE.read_bytes()
-    assert client.get("/email/submission").content == SUBMISSION_FILE.read_bytes()
+    assert_approved_email_response(client.get("/email/updates"), UPDATES_FILE)
+    assert_approved_email_response(client.get("/email/submission"), SUBMISSION_FILE)
 
 
 def test_processor_offline_composition():

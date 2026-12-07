@@ -3,13 +3,22 @@ import vm from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {contextualEmailDocument} from '../src/jobmitra/static/ats_v2/email-context.mjs';
+import {renderSelectionEmail} from '../src/jobmitra/static/ats_v2/selection-email.mjs';
 import {pipelineEmailContext} from '../src/jobmitra/static/ats_v2/pipeline-email.mjs';
 const source=fs.readFileSync('Jobmitra_Unified_Workspace_V12_Companies_Integrated (1).html','utf8');
 const approved=JSON.parse(source.match(/const EMAIL_STUDIO_DOCUMENT=("(?:\\.|[^"\\])*");/)[1]);
 const corrected=contextualEmailDocument(approved);
+test('a selection-template refresh preserves edited fields unless context explicitly replaces them',()=>{
+ const fields=Object.fromEntries(['candidateName','jobPosition','companyName','jobLocation','submissionContact'].map(id=>[id,{value:'Reviewed '+id}]));
+ const win={},bridge=corrected.slice(corrected.indexOf('window.JobmitraEmailStudio=Object.freeze('),corrected.indexOf('}});',corrected.indexOf('window.JobmitraEmailStudio=Object.freeze('))+5);
+ const ctx=vm.createContext({window:win,applyStudioContext(){},integratedContext:{},$:id=>fields[id],setCompanyContactOptions(){},build(){}});vm.runInContext(bridge,ctx);
+ win.JobmitraEmailStudio.refreshContext({});assert.equal(fields.companyName.value,'Reviewed companyName');assert.equal(fields.candidateName.value,'Reviewed candidateName');
+ win.JobmitraEmailStudio.refreshContext({jobTitle:'Updated position'});assert.equal(fields.jobPosition.value,'Updated position');assert.equal(fields.companyName.value,'Reviewed companyName');
+ win.JobmitraEmailStudio.refreshContext({companyName:''});assert.equal(fields.companyName.value,'');
+});
 test('context correction preserves approved HTML/CSS, table rendering and logo bytes',()=>{
  assert.equal(corrected.replace(/<script>[\s\S]*?<\/script>/,''),approved.replace(/<script>[\s\S]*?<\/script>/,''));
- assert.equal(corrected.slice(corrected.indexOf('function detailRow'),corrected.indexOf('function updateStageFields')).replace('`Dear <strong>${escapeHtml(companyRecipient())}</strong>,`','`Hi <strong>${data.company}</strong>,`').replace("const customNote = content.suppressNote?'':get('personalNote');","const customNote = get('personalNote');").replace("      ${content.readinessHtml||''}\n      ${stageBodyHtml}","      ${stageBodyHtml}\n      ${content.readinessHtml||''}"),approved.slice(approved.indexOf('function detailRow'),approved.indexOf('function updateStageFields')));
+ assert.equal(corrected.slice(corrected.indexOf('function detailRow'),corrected.indexOf('function updateStageFields')).replace("      if(data.status==='selected'&&window.JobmitraSelectionTemplate)return ("+renderSelectionEmail.toString()+")(window.JobmitraSelectionTemplate,data);\n",'').replace('`Dear <strong>${escapeHtml(companyRecipient())}</strong>,`','`Hi <strong>${data.company}</strong>,`').replace("const customNote = content.suppressNote?'':get('personalNote');","const customNote = get('personalNote');").replace("      ${content.readinessHtml||''}\n      ${stageBodyHtml}","      ${stageBodyHtml}\n      ${content.readinessHtml||''}"),approved.slice(approved.indexOf('function detailRow'),approved.indexOf('function updateStageFields')));
  new Function(corrected.match(/<script>([\s\S]*?)<\/script>/)[1]);
 });
 function render(status,complete=false){

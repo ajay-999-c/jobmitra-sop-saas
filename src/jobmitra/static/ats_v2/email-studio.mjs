@@ -1,4 +1,6 @@
 // Integration only: approved documents own their templates, wording and rendering.
+import {installEmailCopy} from './email-clipboard.mjs';
+export {copyEmailContent} from './email-clipboard.mjs';
 import {installMouEmail} from './mou.mjs';
 import {installOfferLetterControls} from './offer-letter.mjs';
 import {bindGmailSend} from './gmail-send.mjs';
@@ -16,33 +18,13 @@ export function allowEmailReplacement(frame,key){
 function remember(frame,key){sessions.set(frame,{key,document:frame.contentDocument,baseline:fingerprint(frame.contentDocument)});frames.add(frame);}
 window.addEventListener('beforeunload',event=>{if([...frames].some(f=>f.isConnected&&hasEmailChanges(f))){event.preventDefault();event.returnValue='';}});
 
-export async function copyEmailContent(doc,html,text){
- doc.defaultView.focus?.();
- let supplied=false;
- const onCopy=event=>{if(!event.clipboardData)return;event.clipboardData.setData('text/plain',text);if(html)event.clipboardData.setData('text/html',html);event.preventDefault();supplied=true;};
- const selection=doc.defaultView.getSelection(),ranges=[];
- for(let i=0;i<selection.rangeCount;i++)ranges.push(selection.getRangeAt(i));
- const node=doc.createElement('div');node.style.cssText='position:fixed;left:-10000px;top:0';if(html)node.innerHTML=html;else node.textContent=text;doc.body.append(node);
- const range=doc.createRange();range.selectNodeContents(node);selection.removeAllRanges();selection.addRange(range);doc.addEventListener('copy',onCopy);
- try{if(doc.execCommand('copy')&&supplied)return true;}catch{}finally{doc.removeEventListener('copy',onCopy);selection.removeAllRanges();for(const r of ranges)selection.addRange(r);node.remove();}
- try{const win=doc.defaultView;if(html&&win.navigator.clipboard?.write&&win.ClipboardItem){await win.navigator.clipboard.write([new win.ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([text],{type:'text/plain'})})]);return true;}if(!html&&win.navigator.clipboard?.writeText){await win.navigator.clipboard.writeText(text);return true;}}catch{}
- return false;
-}
 function notice(doc,message){let node=doc.getElementById('integratedEmailNotice');if(!node){node=doc.createElement('p');node.id='integratedEmailNotice';node.setAttribute('role','status');node.style.cssText='margin:12px;padding:12px;background:#fff6f6;color:#92303a;border:1px solid #efd5d8;border-radius:8px';doc.body.prepend(node);}node.textContent=message;}
-function manualCopy(doc){
- const body=doc.getElementById('emailBody');body.tabIndex=-1;body.focus();body.scrollIntoView({block:'center'});const range=doc.createRange();range.selectNodeContents(body);const selection=doc.defaultView.getSelection();selection.removeAllRanges();selection.addRange(range);notice(doc,'Email selected. Press Ctrl+C (Windows) or Command+C (Mac), then paste into your draft. Attachments are not copied.');
-}
 function bindCopy(doc,ids,subjectId){
- for(const id of ids){const button=doc.getElementById(id);if(!button)continue;button.addEventListener('click',async event=>{
-  event.preventDefault();event.stopImmediatePropagation();
-  // Retain the composer's existing required-field/confidentiality validation.
-  const allowed=doc.defaultView.JobmitraEmailContentCopyAllowed||doc.defaultView.JobmitraEmailStudioCopyAllowed||doc.defaultView.JobmitraProposalCopyAllowed;if(!allowed?.())return;
-  const body=doc.getElementById('emailBody'),subject=doc.getElementById(subjectId),isSubject=id.toLowerCase().includes('subject');
-  const text=isSubject?(subject.value??subject.textContent):body.innerText;
-  const ok=await copyEmailContent(doc,isSubject?null:body.firstElementChild?.outerHTML,text);
-  notice(doc,ok?(isSubject?'Subject copied.':doc.getElementById('candidateStatus')?.value==='offer_letter'?'Formatted email copied. The offer attachment was NOT copied; attach it manually before sending.':'Formatted email copied. Review the recipient and manually attach any required document before sending.'):'Automatic copy unavailable. Select the preview and copy it manually.');
-  if(!ok&&!isSubject){const select=doc.createElement('button');select.type='button';select.textContent='Select email for manual copy';select.onclick=()=>manualCopy(doc);doc.getElementById('integratedEmailNotice').append(select);}
- },true);}
+ installEmailCopy(doc,{
+  emailIds:ids.filter(id=>!id.toLowerCase().includes('subject')),
+  subjectIds:ids.filter(id=>id.toLowerCase().includes('subject')),subjectId,
+  allowed:()=>{const allowed=doc.defaultView.JobmitraEmailContentCopyAllowed||doc.defaultView.JobmitraEmailStudioCopyAllowed||doc.defaultView.JobmitraProposalCopyAllowed;return allowed?.()??false;},
+ });
 }
 async function load(frame,html){
  pendingLoads.get(frame)?.();
@@ -68,8 +50,12 @@ export async function loadCandidateEmail(frame,html,context,key='manual:updates'
  installInterviewControls(doc,context);offer.refresh();mou.refresh();
  let contextEpoch=0;
  doc.getElementById('candidateStatus').addEventListener('change',async()=>{
-  if(!context?.jobId){if(doc.getElementById('candidateStatus').value==='selected'){try{await selection();win.JobmitraEmailStudio.refreshContext({});}catch(error){notice(doc,error.message);}}return;}
   const ticket=++contextEpoch,status=doc.getElementById('candidateStatus').value;
+  if(!context?.jobId){
+   win.JobmitraEmailContextPending=status==='selected';
+   if(status==='selected')try{await selection();if(ticket!==contextEpoch||frame.contentDocument!==doc)return;win.JobmitraEmailStudio.refreshContext({});}catch(error){notice(doc,error.message);}finally{if(ticket===contextEpoch&&frame.contentDocument===doc)win.JobmitraEmailContextPending=false;}
+   return;
+  }
   win.JobmitraEmailContextPending=true;
   try{if(status==='selected')await selection();const updated=await pipelineEmailContext({api:async path=>{const response=await fetch(path,{credentials:'same-origin',cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Email context is unavailable.');return data;}},{...context,status,templateOverride:true,candidates:context.candidates||[{id:context.candidateId}]});if(ticket!==contextEpoch||frame.contentDocument!==doc)return;Object.assign(context,updated);win.JobmitraEmailStudio.refreshContext(context);win.JobmitraEmailContextPending=false;doc.dispatchEvent(new Event('jobmitra-context-ready'));}
   catch(error){if(ticket===contextEpoch&&frame.contentDocument===doc)notice(doc,error.message+' Reopen the selected JD email context.');}
@@ -101,10 +87,9 @@ export async function loadProposalEmail(frame,context=null){
   notice(doc,context.companyName+' · '+context.reference+' · '+context.feePercent+'% · No PDF attached and no email sent.');
  }
  recipientHint();
- // Keep original proposal validation/copy handlers, but supply explicit rich bytes
- // during their legacy copy event so HTTP copies cannot reuse a stale subject.
- let copying=null;for(const id of ['copyEmail','copySubject'])doc.getElementById(id).addEventListener('click',()=>{copying=id;setTimeout(()=>{copying=null;},0);},true);
- doc.addEventListener('copy',event=>{if(!copying||!event.clipboardData)return;const body=doc.getElementById('emailBody');event.clipboardData.setData('text/plain',copying==='copySubject'?doc.getElementById('subjectText').textContent:body.innerText);if(copying==='copyEmail')event.clipboardData.setData('text/html',body.firstElementChild.outerHTML);event.preventDefault();});
+ // The same explicit-body clipboard adapter is used by standalone and V12 composers.
+ doc.defaultView.JobmitraProposalCopyAllowed=()=>true;
+ bindCopy(doc,['copyEmail','copySubject'],'subjectText');
  if(context){const toast=doc.getElementById('toast');new MutationObserver(()=>{if(toast.textContent.includes('Word proposal'))toast.textContent=toast.textContent.replace(/(?:downloaded )?Word proposal/g,'selected PDF');}).observe(toast,{childList:true,characterData:true,subtree:true});}
  remember(frame,key);return true;
 }
