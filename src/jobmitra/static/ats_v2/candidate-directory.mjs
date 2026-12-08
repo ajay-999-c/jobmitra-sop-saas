@@ -39,13 +39,13 @@ export function installCandidateDirectory(native,root,{match,onPage,profile,acti
   try{
    const data=await native.api('/api/v12/approved/search?'+directoryQuery(root,match(),page,pageSize));
    if(token!==epoch||!active())return;
-   const signature=JSON.stringify(data);if(loaded&&lastPage===signature){if($('resultExplain').textContent)$('resultExplain').textContent='';return;}lastPage=signature;native.adoptCandidates(data.items);
+   const signature=JSON.stringify(data);if(loaded&&lastPage===signature){if($('resultExplain').textContent)$('resultExplain').textContent='';return;}native.adoptCandidates(data.items,data);lastPage=signature;
    if(token!==epoch||!active())return;
    if(page>data.pages){page=data.pages;return load(false);}
    currentRows=new Map(data.items.map(r=>[String(r.id),r]));onPage(data.items,data);loaded=true;
    pager.innerHTML=`<button type="button" class="btn tiny outline" data-directory-page="previous" ${page<=1?'disabled':''}>Previous</button><span>Page ${data.page} of ${data.pages}</span><label>Per page <select class="control" aria-label="Candidates per page">${[20,50,100].map(n=>`<option ${n===pageSize?'selected':''}>${n}</option>`).join('')}</select></label><button type="button" class="btn tiny outline" data-directory-page="next" ${page>=data.pages?'disabled':''}>Next</button>`;
    pager.querySelectorAll('[data-directory-page]').forEach(b=>b.onclick=()=>{page+=b.dataset.directoryPage==='next'?1:-1;void load(false);});pager.querySelector('select').onchange=e=>{pageSize=Number(e.target.value);void load(true);};
-  }catch(error){if(token===epoch)$('resultExplain').textContent=error.userFacing?error.message:'Candidates could not be loaded. Your filters are preserved.';}
+  }catch(error){if(error.code==='STALE_READ'&&token===epoch&&active())return load(false,{passive});if(token===epoch)$('resultExplain').textContent=error.userFacing?error.message:'Candidates could not be loaded. Your filters are preserved.';}
   finally{if(token===epoch){loading=false;pager.removeAttribute('aria-busy');}}
  }
  return{load,reset,decorate,get loaded(){return loaded;},get loading(){return loading;},get pending(){return !!timer;},suspend(){clearTimeout(timer);timer=null;++epoch;loading=false;pager.removeAttribute('aria-busy');}};

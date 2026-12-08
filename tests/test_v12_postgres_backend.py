@@ -459,24 +459,36 @@ def test_bootstrap_query_count_does_not_grow_per_candidate(pg_store):
         statements = []
 
         def capture(*args):
-            statements.append(1)
+            statements.append((args[2], dict(args[3]) if isinstance(args[3], dict) else args[3]))
 
         event.listen(engine, "before_cursor_execute", capture)
         try:
             result = state(engine)
         finally:
             event.remove(engine, "before_cursor_execute", capture)
-        return len(statements), result
+        return statements, result
 
-    counted()  # Warm the existing schema-capability cache on both sides.
-    small, _ = counted()
+    if hasattr(engine, "_jd_workspace_installed"):
+        del engine._jd_workspace_installed
+    cold_small, _ = counted()
+    warm_small, _ = counted()
     for index in range(20):
         candidates.create_candidate(
             engine, CandidateCreate(full_name=f"Batch Query Fixture {index}")
         )
-    large, data = counted()
+    del engine._jd_workspace_installed
+    cold_large, data = counted()
+    warm_large, _ = counted()
     assert len(data["candidates"]) == 21
-    assert large == small
+    # Cardinality must not change either cold or warm SQL, including parameters.
+    assert cold_large == cold_small
+    assert warm_large == warm_small
+    assert len(cold_small) == len(warm_small) + 1
+    extra = [entry for entry in cold_small if entry not in warm_small]
+    assert len(extra) == 1
+    statement, parameters = extra[0]
+    assert "information_schema.tables" in statement
+    assert parameters["name"] == "jd_workspace_versions"
 
 
 def test_untrusted_transport_rejected_before_connecting(pg_store):

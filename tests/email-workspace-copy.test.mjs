@@ -91,8 +91,9 @@ test('accepted pipeline mail refreshes its own JD rather than the full workspace
  const window={JobmitraUnified:{},addEventListener:(name,fn)=>handlers.set(name,fn)},document={getElementById:()=>node,addEventListener(){}};
  const calls=[],ctx=vm.createContext({window,document,loadCandidateEmail:async()=>false});
  vm.runInContext(source.slice(source.indexOf('export function installContextualEmail')).replace('export ',''),ctx);
- ctx.installContextualEmail({run:fn=>fn(),refreshJD:async id=>calls.push('job:'+id),refresh:async()=>calls.push('all')},'',async(_,x)=>x);
+ ctx.installContextualEmail({run:fn=>fn(),refreshJD:async id=>calls.push('job:'+id),loadCandidate:async(id,options)=>{assert.equal(options.notify,true);calls.push('candidate:'+id);},refresh:async()=>calls.push('all')},'',async(_,x)=>x);
  await handlers.get('jobmitra-email-history-update')({detail:{jobId:'7'}});assert.deepEqual(calls,['job:7']);
+ await handlers.get('jobmitra-email-history-update')({detail:{candidateId:'9'}});assert.deepEqual(calls,['job:7','candidate:9']);
 });
 test('manual selection loading blocks copying and an obsolete completion cannot replace a new draft',async()=>{
  const start=source.indexOf(" doc.getElementById('candidateStatus').addEventListener('change',async()=>{"),end=source.indexOf(" doc.getElementById('notSelectedQuick')",start);

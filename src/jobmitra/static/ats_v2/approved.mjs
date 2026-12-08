@@ -2,7 +2,7 @@
 import {native} from './approved-api.mjs';
 import {createProfileNavigation} from './profile-navigation.mjs';
 import {installJDSync} from './jd-sync.mjs';
-const paths={"jd":"./approved-jd.mjs?v=db0eba987fe1948f","candidate":"./approved-candidate.mjs?v=c106fdf346e22eec","companies":"./approved-companies.mjs?v=df3f047354ed25c6","email":"./approved-email.mjs?v=8b842393ae026129"},loaded=new Map();let epoch=0;
+const paths={"jd":"./approved-jd.mjs?v=db0eba987fe1948f","candidate":"./approved-candidate.mjs?v=81b4e9136cd6288c","companies":"./approved-companies.mjs?v=0956d13e838f146e","email":"./approved-email.mjs?v=8b842393ae026129"},loaded=new Map();let epoch=0;
 const hostCompanies=document.getElementById('companiesHost'),hostCandidate=document.getElementById('candidateHost'),hostJD=document.getElementById('jdHost');
 const candidateShadow=hostCandidate.attachShadow({mode:'open'}),jdShadow=hostJD.attachShadow({mode:'open'}),companyShadow=hostCompanies.attachShadow({mode:'open'});
 const context={hostCompanies,hostCandidate,hostJD,candidateShadow,jdShadow,companyShadow,activate};

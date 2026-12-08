@@ -74,7 +74,7 @@ export function parsedResume(native,bridge){
     const result=await request(base(cid)+'/parsed-drafts/'+current.id+'/approve',{actor_name:actor,expected_revision:current.profile_revision,approved_fields:keys,identity_confirmed:!!$('confirmParsedIdentity')?.checked});
     selectedDrafts.set(String(cid),result.parsed_version.id);
     const actual=await native.api(base(cid)+'/profile');if(actual.revision===current.profile_revision)throw Error('Database read-back did not confirm approval.');
-    await native.loadCandidate(cid);bridge.toast('Selected fields persisted and read back. Unselected fields were not applied; earlier JSON/PDF versions remain preserved.');
+    await native.loadCandidate(cid,{notify:true});bridge.toast('Selected fields persisted and read back. Unselected fields were not applied; earlier JSON/PDF versions remain preserved.');
    });
    const keep=node('button','Keep draft without applying');keep.id='discardParsedPreview';keep.type='button';keep.className='btn outline';keep.onclick=()=>{selected.forEach(c=>c.checked=false);save.disabled=true;notice('Draft preserved. No proposed field was approved or applied.');};
    const get=node('button','Download preserved JSON');get.type='button';get.className='btn outline';get.onclick=()=>run(()=>download(base(cid)+'/parsed-drafts/'+id+'/download','parsed-resume-'+id+'.json',current.json_sha256));
@@ -83,7 +83,7 @@ export function parsedResume(native,bridge){
   async function extract(id){
    if(!id)throw Error('Choose an existing Jobmitra Altered PDF.');const actor=await native.authorize();pdfSource(id);
    const result=await request(base(cid)+'/resumes/'+id+'/extract',{actor_name:actor});selectedDrafts.set(String(cid),result.id);selectedPdfs.set(String(cid),String(id));
-   await native.loadCandidate(cid);bridge.toast('Local extraction draft saved. Review its actual status and field evidence before approval.');
+   await native.loadCandidate(cid,{notify:true});bridge.toast('Local extraction draft saved. Review its actual status and field evidence before approval.');
   }
   // Capture original controls before their previous local-only preview handlers run.
   container.addEventListener('change',event=>{
@@ -95,7 +95,7 @@ export function parsedResume(native,bridge){
    if(!event.target.closest('#profilePreviewParsed'))return;event.stopImmediatePropagation();event.preventDefault();
    run(async()=>{const actor=await native.authorize(),source=Number($('parsedJsonSource').value);if(!source)throw Error('Select the exact original or altered source resume version first.');
     const body={actor_name:actor,source_resume_id:source,...(uploadedJson||{raw_json:$('profileParsedText').value,filename:'pasted-resume.json'})};
-    const result=await request(base(cid)+'/parsed-drafts',body);selectedDrafts.set(String(cid),result.id);await native.loadCandidate(cid);bridge.toast('Unapproved JSON draft preserved. No candidate fields changed.');});
+    const result=await request(base(cid)+'/parsed-drafts',body);selectedDrafts.set(String(cid),result.id);await native.loadCandidate(cid,{notify:true});bridge.toast('Unapproved JSON draft preserved. No candidate fields changed.');});
   },true);
   $('parsedPdfSource').onchange=()=>run(()=>extract($('parsedPdfSource').value));
   $('parsedPdfExtract').onclick=()=>run(()=>extract($('parsedPdfSource').value));

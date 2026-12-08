@@ -77,13 +77,15 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
   const epoch=this.readEpoch||0;
   const existing=this.jdReads.get(id),tag=!force?this.jdEtags.get(id):null;
   if(existing&&existing.epoch===epoch&&(!force||!existing.tag))return existing.promise;
-  const ticket={epoch,force,tag};this.jdReads.set(id,ticket);
+  const ticket={epoch,force,tag,order:this.nextRead()};this.jdReads.set(id,ticket);
   ticket.promise=(async()=>{
    const headers={'X-Jobmitra-UI':'1'};if(tag)headers['If-None-Match']=tag;
    const response=await fetch(`/api/v12/approved/jobs/${id}/state?compact=true`,{credentials:'same-origin',cache:'no-store',headers});
    if(response.status===304)return false;
    const data=await response.json();if(!response.ok)throw Error(data.detail||'Unable to refresh this JD.');
    if(this.jdReads.get(id)!==ticket||epoch!==(this.readEpoch||0))return false;
+   if(data.candidates.some(c=>(this.candidateReadOrder.get(String(c.id))||0)>ticket.order)){if(this.jdReads.get(id)===ticket)this.jdReads.delete(id);return this.refreshJD(id,{force:true});}
+   this.jdReadOrder.set(id,ticket.order);for(const c of data.candidates)this.candidateReadOrder.set(String(c.id),ticket.order);
    const old=this.snapshot||{jobs:[],candidates:[],companies:[],events:[],activities:[],placements:[],resumes:[]};
    const merge=(a,b)=>{const rows=new Map(a.map(r=>[String(r.id),r]));for(const row of b)rows.set(String(row.id),{...rows.get(String(row.id)),...row});return [...rows.values()];};
    const combined={...old,...data,jobs:merge(old.jobs,data.jobs),candidates:merge(old.candidates,data.candidates),companies:merge(old.companies,data.companies),resumes:old.resumes,candidate_sources:old.candidate_sources||[],events:[...old.events.filter(e=>String(e.job_id)!==id),...data.events],activities:[...old.activities.filter(e=>String(e.job_id)!==id),...data.activities],placements:[...old.placements.filter(e=>String(e.job_id)!==id),...data.placements]};
