@@ -225,9 +225,6 @@ def test_stale_dates_finance_validation_and_concurrency(joined):
     engine, _, _, _, link, original = joined
     migrate(engine)
     value = data(joined)
-    for invalid in [original - timedelta(days=7), unified.office_today() + timedelta(days=1)]:
-        with pytest.raises(AtsError, match="selection"):
-            change(joined, value.model_copy(update={"joined_on": invalid}))
     call(payments.configure, engine, link, "COMPANY", terms())
     with pytest.raises(AtsError, match="Payment records have changed"):
         change(joined, value)
@@ -519,3 +516,285 @@ def test_unreviewed_database_guard_body_is_rejected(joined):
     with pytest.raises(RuntimeError, match="reviewed definition"):
         with transaction(engine) as conn:
             extension.apply_postgres(conn.connection.driver_connection, schema)
+
+
+def test_any_calendar_date_multiple_edits_survive_reconnect_and_all_canonical_views(joined):
+    from datetime import date
+
+    from jobmitra.modules.ats_v2 import approved, onboarding
+
+    engine, _, job, candidate, link, _ = joined
+    migrate(engine)
+    for side in ("CANDIDATE", "COMPANY"):
+        call(payments.configure, engine, link, side, terms(due_on=unified.office_today()))
+    before = state(engine)
+    today = unified.office_today()
+    previous = None
+    dates = [
+        today - timedelta(days=90),
+        today,
+        today + timedelta(days=60),
+        today - timedelta(days=120),
+        today + timedelta(days=90),
+        date(2000, 2, 29),
+        date(1, 1, 1),
+        date(9999, 12, 31),
+    ]
+    for proposed in dates:
+        value = data(joined).model_copy(update={"joined_on": proposed, "conflicts_reviewed": True})
+        result = change(joined, value)
+        assert change(joined, value)["joined_on"] == proposed.isoformat()
+        # A new pool/connection, just as on refresh/restart, reads canonical persistence.
+        engine.dispose()
+        result = joining_dates.preview(engine, job, candidate)
+        assert result["ready"] and result["joined_on"] == proposed.isoformat()
+        if proposed.year == 9999:
+            assert result["invoice_eligibility_on"] is None and result["follow_up_on"] is None
+        else:
+            assert result["invoice_eligibility_on"] == (proposed + timedelta(days=30)).isoformat()
+        projection = approved.state(engine, candidate_id=candidate)
+        assert projection["placements"][0]["joined_on"] == proposed.isoformat()
+        assert onboarding.state(engine, job, candidate)["joined_on"] == proposed.isoformat()
+        for side in ("CANDIDATE", "COMPANY"):
+            row = payments.listing(engine, side, payments.Filters())["items"][0]
+            assert row["joined_on"] == proposed.isoformat()
+            assert row["due_on"] == today.isoformat()  # Explicit confirmed terms never move.
+            assert row["invoice_eligibility_on"] == result["invoice_eligibility_on"]
+        with engine.connect() as conn:
+            for view in ("v_candidate_jd_history", "v_company_placement_register"):
+                assert (
+                    conn.scalar(
+                        text("SELECT joined_on FROM " + view + " WHERE candidate_id=:c"),
+                        {"c": candidate},
+                    )
+                    == proposed.isoformat()
+                )
+            record = (
+                conn.execute(text("SELECT * FROM jd_candidates WHERE id=:id"), {"id": link})
+                .mappings()
+                .one()
+            )
+            assert (
+                record["stage_code"] == "JOINED"
+                and record["selection_outcome"] == "JOINED_CONFIRMED"
+            )
+            assert (
+                record["joining_confirmed_at_utc"]
+                == before["jd_candidates"][0]["joining_confirmed_at_utc"]
+            )
+        assert proposed != previous
+        previous = proposed
+    after = state(engine)
+    for table in ("payment_obligations", "payment_terms", "payment_transactions"):
+        assert after[table] == before[table]
+    assert len(
+        [e for e in after["recruitment_events"] if e["event_type"] == "JOINING_DATE_CORRECTED"]
+    ) == len(dates)
+    assert (
+        len([e for e in after["recruitment_events"] if e["event_type"] == "JOINING_CONFIRMED"]) == 1
+    )
+    assert not any(e["event_type"].startswith("EMAIL_SEND") for e in after["recruitment_events"])
+
+
+@pytest.mark.parametrize("offset", [-90, 0, 90])
+def test_initial_explicit_join_confirmation_accepts_past_today_future(pg_store, offset):
+    engine, company, _, candidate, _ = pg_store[0]
+    install(engine)
+    migrate(engine)
+    job = jobs.create_job(
+        engine,
+        JobCreate(
+            company_id=company,
+            title="Synthetic calendar policy",
+            target_date=unified.office_today(),
+        ),
+        CompanyGateway(engine),
+    )
+    jobs.save_workflow(engine, job["id"], WorkflowInput(workflow_mode="DIRECT", workflow_version=0))
+    link = jobs.attach_contact(engine, job["id"], candidate)
+    facts = direct_movement.choices(engine, job["id"], link["id"])
+    direct_movement.move(
+        engine,
+        job["id"],
+        link["id"],
+        direct_movement.DirectMove(
+            idempotency_key=uuid4(),
+            destination_stage="SELECTED",
+            expected_stage=facts["current_stage"],
+            workflow_version=facts["workflow_version"],
+        ),
+        "LOCAL_DEVELOPMENT",
+    )
+    target = unified.office_today() + timedelta(days=offset)
+    action = unified.Action(
+        action="JOIN",
+        idempotency_key=uuid4(),
+        actor_name="Synthetic recruiter",
+        effective_on=target,
+        confirmation_evidence="Explicit employee confirmation",
+    )
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT stage_code FROM jd_candidates WHERE id=:id"), {"id": link["id"]}
+            )
+            == "SELECTED"
+        )
+    result = unified.outcome(engine, job["id"], link["id"], action, "LOCAL_DEVELOPMENT")
+    assert result["joined_on"] == target.isoformat()
+    unified.outcome(engine, job["id"], link["id"], action, "LOCAL_DEVELOPMENT")
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM payment_obligations WHERE jd_candidate_id=:id"),
+                {"id": link["id"]},
+            )
+            == 2
+        )
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT count(*) FROM recruitment_events WHERE jd_candidate_id=:id "
+                    "AND event_type='JOINING_CONFIRMED'"
+                ),
+                {"id": link["id"]},
+            )
+            == 1
+        )
+
+
+def test_v1_upgrade_preserves_manifest_and_all_business_rows(joined):
+    engine = joined[0]
+    with transaction(engine) as conn:
+        raw = conn.connection.driver_connection
+        raw.execute(
+            extension.source().decode().replace("__V12_SCHEMA__", engine._v12_schema), prepare=False
+        )
+        raw.execute(
+            f'INSERT INTO "{engine._v12_schema}".joining_date_versions VALUES (1,%s)',
+            (extension.digest(),),
+        )
+    validate_postgres(engine)  # Old migration remains strictly valid, not ready for wide dates.
+    assert not joining_dates.preview(engine, joined[2], joined[3])["ready"]
+    before = state(engine)
+    migrate(engine)
+    migrate(engine)
+    assert state(engine) == before
+    with engine.connect() as conn:
+        assert (
+            conn.execute(text("SELECT * FROM joining_date_versions ORDER BY version")).all()
+            == extension.markers()
+        )
+        assert extension.ready(conn)
+    assert (
+        extension.source()
+        == fixtures.ROOT.joinpath("src/jobmitra/modules/ats_v2/joining_date_v1.sql").read_bytes()
+    )
+
+
+@pytest.mark.parametrize("invalid", ["2026-02-30", "2026-13-01", "not-a-date", "", "0000-01-01"])
+def test_invalid_calendar_dates_rejected_without_changes(joined, invalid):
+    from pydantic import ValidationError
+
+    original = data(joined).model_dump(mode="json")
+    original["joined_on"] = invalid
+    before = state(joined[0])
+    with pytest.raises(ValidationError):
+        joining_dates.Correction.model_validate(original)
+    assert state(joined[0]) == before
+
+
+def test_reactivated_date_can_cross_release_date_without_changing_authorization(joined):
+    engine, _, job, _, link, _ = joined
+    migrate(engine)
+    unified.outcome(
+        engine,
+        job,
+        link,
+        unified.Action(
+            action="REACTIVATE",
+            idempotency_key=uuid4(),
+            actor_name="Synthetic supervisor",
+            effective_on=unified.office_today(),
+            reason="Synthetic verified release",
+        ),
+        "OFFICE_LAN",
+    )
+    value = data(joined).model_copy(
+        update={"joined_on": unified.office_today() + timedelta(days=60)}
+    )
+    before = state(engine)
+    with pytest.raises(AtsError, match="Supervisor"):
+        joining_dates.correct(engine, job, joined[3], value, "OPERATOR_TOKEN")
+    assert state(engine) == before
+    assert (
+        call(joining_dates.correct, engine, job, joined[3], value)["joined_on"]
+        == value.joined_on.isoformat()
+    )
+    after = state(engine)
+    for key in [
+        "stage_code",
+        "selection_outcome",
+        "eligibility_released_at_utc",
+        "eligibility_release_reason",
+    ]:
+        assert after["jd_candidates"][0][key] == before["jd_candidates"][0][key]
+
+
+def test_v2_guard_changes_only_joining_date_range_and_keeps_strict_manifest(joined, monkeypatch):
+    engine = joined[0]
+    migrate(engine)
+    before = extension.guard_body(extension.source().decode())
+    after = extension.guard_body(extension.policy_source().decode())
+    assert after == before.replace(
+        "NOT __V12_SCHEMA__.valid_date(NEW.joined_on) "
+        "OR NEW.joined_on<NEW.selected_on OR NEW.joined_on>today",
+        "NOT __V12_SCHEMA__.valid_date(NEW.joined_on)",
+    )
+    original = extension.policy_source()
+    from pathlib import Path
+
+    read = Path.read_bytes
+    with monkeypatch.context() as m:
+        m.setattr(
+            Path,
+            "read_bytes",
+            lambda p: (
+                original.replace(b"\n", b"\r\n") if p.name == "joining_date_v2.sql" else read(p)
+            ),
+        )
+        validate_postgres(engine)
+    with monkeypatch.context() as m:
+        m.setattr(extension, "policy_source", lambda: original + b"-- altered SQL\n")
+        with pytest.raises(RuntimeError, match="manifest"):
+            validate_postgres(engine)
+
+
+def test_migration_preflight_rejects_wrong_port_before_connecting(pg_store, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    import migrate_joining_dates as runner
+
+    config = pg_store[1]
+    monkeypatch.setattr(runner, "Settings", lambda **kwargs: config)
+    connect = Mock()
+    monkeypatch.setattr(runner, "build_postgres_engine", connect)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "migrate_joining_dates.py",
+            "--expected-host",
+            config.db_host,
+            "--expected-port",
+            "5433",
+            "--expected-database",
+            config.db_name,
+            "--expected-schema",
+            config.v12_postgres_schema,
+        ],
+    )
+    with pytest.raises(RuntimeError, match="does not match"):
+        runner.main()
+    connect.assert_not_called()

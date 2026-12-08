@@ -41,17 +41,30 @@ def apply(conn, schema, *, rollback_probe=False):
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s),12012)", (schema,))
             conn.execute("SELECT pg_advisory_xact_lock(12012,11)")
             tables = inventory(conn)
-            before = snapshot(conn, tables)
+            # An existing version-1 metadata row is preserved; only version 2 may
+            # be appended. Every business table retains exact counts/IDs/fields.
+            business_tables = [t for t in tables if t[:2] != (schema, joining_date_store.TABLE)]
+            prior_markers = (
+                conn.execute(
+                    f"SELECT * FROM {quote(schema)}.joining_date_versions ORDER BY version"
+                ).fetchall()
+                if any(t[:2] == (schema, joining_date_store.TABLE) for t in tables)
+                else []
+            )
+            before = snapshot(conn, business_tables)
             joining_date_store.apply_postgres(conn, schema)
             # The repeat path verifies the installed guard body and manifest before COMMIT.
             joining_date_store.apply_postgres(conn, schema)
-            after = snapshot(conn, tables)
+            after = snapshot(conn, business_tables)
             if before != after:
                 raise RuntimeError("Original business rows, IDs or field fingerprints changed")
             marker = conn.execute(
-                f"SELECT version,definition_sha256 FROM {quote(schema)}.joining_date_versions"
+                f"SELECT version,definition_sha256 FROM {quote(schema)}.joining_date_versions "
+                "ORDER BY version"
             ).fetchall()
-            if marker != [(1, joining_date_store.digest())]:
+            if marker != joining_date_store.markers() or any(
+                row not in marker for row in prior_markers
+            ):
                 raise RuntimeError("New extension manifest validation failed")
             actual = set(
                 conn.execute(
@@ -74,8 +87,8 @@ def apply(conn, schema, *, rollback_probe=False):
         return {
             "status": "MIGRATION_RECONCILED",
             "schema": schema,
-            "version": 1,
-            "definition_sha256": joining_date_store.digest(),
+            "version": joining_date_store.VERSION,
+            "definition_sha256": joining_date_store.policy_digest(),
             "original_tables_checked": len(tables),
             "original_counts_ids_fields_preserved": True,
             "before": before,
@@ -84,7 +97,7 @@ def apply(conn, schema, *, rollback_probe=False):
     except RollbackProbe:
         return {
             "status": "ROLLBACK_REHEARSED",
-            "original_counts_ids_fields_preserved": snapshot(conn, tables) == before,
+            "original_counts_ids_fields_preserved": snapshot(conn, business_tables) == before,
             "extension_absent": conn.execute(
                 "SELECT to_regclass(%s)", (schema + ".joining_date_versions",)
             ).fetchone()[0]
@@ -96,6 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     parser.add_argument("--expected-host", required=True)
+    parser.add_argument("--expected-port", type=int, default=5432)
     parser.add_argument("--expected-database", required=True)
     parser.add_argument("--expected-schema", required=True)
     parser.add_argument("--backup", type=Path)
@@ -107,8 +121,9 @@ def main():
     args = parser.parse_args()
     s = Settings(_env_file=args.env_file)
     validate_configuration(s)
-    if (s.db_host, s.db_name, s.v12_postgres_schema) != (
+    if (s.db_host, s.db_port, s.db_name, s.v12_postgres_schema) != (
         args.expected_host,
+        args.expected_port,
         args.expected_database,
         args.expected_schema,
     ):
@@ -124,9 +139,10 @@ def main():
                 {
                     "status": "READ_ONLY_PREFLIGHT_PASSED",
                     "host": s.db_host,
+                    "port": s.db_port,
                     "database": s.db_name,
                     "schema": s.v12_postgres_schema,
-                    "migration_sha256": joining_date_store.digest(),
+                    "migration_sha256": joining_date_store.policy_digest(),
                 }
             )
         )

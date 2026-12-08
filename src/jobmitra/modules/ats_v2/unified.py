@@ -31,7 +31,7 @@ class Action(BaseModel):
 
     @model_validator(mode="after")
     def facts(self):
-        if self.effective_on and self.effective_on > office_today():
+        if self.action != "JOIN" and self.effective_on and self.effective_on > office_today():
             raise ValueError("A recorded outcome cannot be in the future")
         if self.action not in {"SELECT", "JOIN"} and self.effective_on is None:
             raise ValueError("An effective date is required for this outcome")
@@ -404,8 +404,14 @@ def outcome(engine, job_id, link_id, data: Action, role):
                     "Confirm joining only for an unresolved selection in an active JD.", 409
                 )
             require_available(conn, link["candidate_id"], link_id)
-            if effective < link["selected_on"]:
-                raise AtsError("Joining cannot precede selection.")
+            # Existing installations remain usable for their former supported dates.
+            # The explicit policy migration is required before accepting wider dates.
+            if conn.dialect.name == "postgresql" and (
+                effective < link["selected_on"] or effective > office_today().isoformat()
+            ):
+                from . import joining_date_store
+
+                joining_date_store.require(conn)
             changes.update(
                 stage_code="JOINED",
                 round_id=None,

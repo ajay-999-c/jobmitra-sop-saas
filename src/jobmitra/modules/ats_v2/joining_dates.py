@@ -1,7 +1,7 @@
 """Audited canonical corrections, without replaying joining or changing finances."""
 
 import json
-from datetime import date, timedelta
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -11,7 +11,7 @@ from sqlalchemy import text
 from . import joining_date_store as store
 from . import onboarding_store, unified
 from . import request_receipts as receipts
-from .common import AtsError, utc_now
+from .common import AtsError, date_offset, utc_now
 from .database import transaction
 
 
@@ -88,24 +88,12 @@ def conflicts(finance, proposed):
     return result
 
 
-def check_date(link, proposed):
-    today = unified.office_today()
-    selected = date.fromisoformat(link["selected_on"])
-    if not selected <= proposed <= today:
-        raise AtsError("Joining date must be on or after selection and not in the future.")
-    if link["eligibility_released_at_utc"]:
-        released = date.fromisoformat(link["eligibility_released_at_utc"][:10])
-        if proposed > released:
-            raise AtsError("Joining date cannot follow the recorded reactivation.")
-
-
 def context(conn, job_id, candidate_id, proposed=None):
     link = member(conn, job_id, candidate_id)
     proposed = proposed or date.fromisoformat(link["joined_on"])
-    check_date(link, proposed)
     finance = financial_context(conn, link["id"])
     return {
-        "ready": store.installed(conn),
+        "ready": store.ready(conn),
         "job_id": job_id,
         "candidate_id": candidate_id,
         "jd_candidate_id": link["id"],
@@ -116,8 +104,8 @@ def context(conn, job_id, candidate_id, proposed=None):
         "today": unified.office_today().isoformat(),
         "expected_financial_context": receipts.digest("joining-date-finance", finance),
         "conflicts": conflicts(finance, proposed.isoformat()),
-        "invoice_eligibility_on": (proposed + timedelta(days=30)).isoformat(),
-        "follow_up_on": (proposed + timedelta(days=15)).isoformat(),
+        "invoice_eligibility_on": date_offset(proposed, 30),
+        "follow_up_on": date_offset(proposed, 15),
         "reactivated": bool(link["eligibility_released_at_utc"]),
     }
 
@@ -146,7 +134,6 @@ def correct(engine, job_id, candidate_id, data, role):
         ).all()
         if receipts.replay(conn, "joining-date-correction", facts) is not None:
             return context(conn, job_id, candidate_id)
-        check_date(link, data.joined_on)
         current = context(conn, job_id, candidate_id, data.joined_on)
         if link["joined_on"] != data.expected_joined_on.isoformat():
             raise AtsError("Joining date has changed. Reload before correcting it.", 409)

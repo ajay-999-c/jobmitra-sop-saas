@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
 from . import onboarding_store, request_receipts, unified
-from .common import AtsError, one, utc_now
+from .common import AtsError, date_offset, one, utc_now
 from .database import transaction
 
 Payer = Literal["CANDIDATE", "COMPANY"]
@@ -145,7 +145,7 @@ def public(row, today=None):
         result["joining_date_conflicts"] = warnings
         result.update(
             days_since_joining=(today - joined).days,
-            invoice_eligibility_on=(joined + timedelta(days=30)).isoformat(),
+            invoice_eligibility_on=date_offset(joined, 30),
             invoice_status="Generation on hold",
         )
     return result

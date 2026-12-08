@@ -1,7 +1,7 @@
 """Errors and bounded helpers for the independent ATS SQLite workflow."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
@@ -53,3 +53,11 @@ def event_record(row):
     result.pop("actor_name", None)
     result.pop("assigned_to", None)
     return result
+
+
+def date_offset(value, days):
+    """A valid source date remains valid even if a derived deadline overflows."""
+    try:
+        return (value + timedelta(days=days)).isoformat()
+    except OverflowError:
+        return None

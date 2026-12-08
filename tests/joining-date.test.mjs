@@ -10,9 +10,9 @@ function fixture(dirty){
  const env={doc,frame,win,context,window:{removeEventListener(){}},Event,hasEmailChanges:()=>dirty,reloadContext:async()=>{reloads++;win.JobmitraEmailContextPending=false;},notice:(_,m)=>notices.push(m)};
  vm.runInNewContext(code,env);return {...env,notices,events,reloads:()=>reloads};
 }
-test('native joining date picker retains exact canonical date and validation bounds',()=>{
+test('native joining date picker retains the saved date without business-date bounds',()=>{
  const html=joiningDateInput('actual','2026-12-03','2026-12-07','2026-11-30');
- assert.match(html,/type="date"/);assert.match(html,/value="2026-12-03"/);assert.match(html,/min="2026-11-30"/);assert.match(html,/max="2026-12-07"/);
+ assert.match(html,/type="date"/);assert.match(html,/value="2026-12-03"/);assert.doesNotMatch(html,/\b(?:min|max)=/);assert.match(html,/required/);
  assert.ok(!joiningDateInput('actual','" onfocus="bad','2026-12-07').includes('value="" onfocus='));
 });
 test('a dirty email draft is preserved and blocked after its canonical joining date changes',async()=>{

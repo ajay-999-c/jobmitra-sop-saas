@@ -1,5 +1,9 @@
 # Audited joining-date corrections
 
+> Historical v1 report. The unrestricted calendar-date policy and current
+> migration/deployment instructions are in [Joining Date calendar policy](joining-date-calendar-policy.md).
+> The older date bounds and v1-only installation notes below are superseded.
+
 ## Investigation and office verification
 
 Read-only verification on 7 December 2026 used the original PostgreSQL server
