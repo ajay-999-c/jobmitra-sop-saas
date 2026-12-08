@@ -459,9 +459,14 @@ def pipeline(engine, job_id):
         return pipeline_projection(flow, rows)
 
 
-def batch_requirements(conn, job_id=None):
+def batch_requirements(conn, job_id=None, *, candidate_id=None):
     """One repeatable read snapshot, set-based reads; no per-JD connections."""
-    params = {"job": job_id}
+    params = {"job": job_id, "candidate": candidate_id}
+    job_filter = (
+        " WHERE j.id IN (SELECT job_id FROM jd_candidates WHERE candidate_id=:candidate)"
+        if candidate_id is not None
+        else ""
+    )
     query = job_select(conn).replace(
         "SELECT j.*", "SELECT j.*,metadata.payload_json AS round_metadata_json", 1
     )
@@ -474,7 +479,11 @@ def batch_requirements(conn, job_id=None):
     )
     requirements, metadata, rounds, members = [], {}, {}, {}
     for row in conn.execute(
-        text(query + (" WHERE j.id=:job" if job_id is not None else "") + " ORDER BY j.id DESC"),
+        text(
+            query
+            + (" WHERE j.id=:job" if job_id is not None else job_filter)
+            + " ORDER BY j.id DESC"
+        ),
         params,
     ).mappings():
         record = dict(row)
@@ -484,7 +493,14 @@ def batch_requirements(conn, job_id=None):
     for row in conn.execute(
         text(
             "SELECT * FROM jd_interview_rounds"
-            + (" WHERE job_id=:job" if job_id is not None else "")
+            + (
+                " WHERE job_id=:job"
+                if job_id is not None
+                else " WHERE job_id IN (SELECT job_id FROM jd_candidates WHERE "
+                "candidate_id=:candidate)"
+                if candidate_id is not None
+                else ""
+            )
             + " ORDER BY display_order,id"
         ),
         params,
@@ -495,7 +511,13 @@ def batch_requirements(conn, job_id=None):
     for row in conn.execute(
         text(
             membership_select()
-            + (" WHERE l.job_id=:job" if job_id is not None else "")
+            + (
+                " WHERE l.candidate_id=:candidate"
+                if candidate_id is not None
+                else " WHERE l.job_id=:job"
+                if job_id is not None
+                else ""
+            )
             + " ORDER BY l.added_at,l.id"
         ),
         params,

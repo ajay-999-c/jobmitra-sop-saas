@@ -1,15 +1,17 @@
 import {uuid,sha256} from './crypto.mjs';
-import {emailEntries,emailHistoryHTML} from './gmail-send.mjs';
+import {emailEntries,emailHistoryHTML} from './email-history.mjs';
 // Canonical data and service boundary for the immutable approved V12 presentation.
 // No demo masters, browser storage, name-based identity joins, or optimistic success.
+import {installScopedReads} from './scoped-reads.mjs';
 import {installWorkspaceShell} from './v12-shell.mjs';
 const keys=new WeakMap();
 export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],actor:'',version:0,
  key(owner,scope='default'){if(!owner||typeof owner!=='object')return uuid();if(!keys.has(owner))keys.set(owner,new Map());const scoped=keys.get(owner);if(!scoped.has(scope))scoped.set(scope,uuid());return scoped.get(scope);},
  async api(path,body,method='GET',owner,requestScope='default'){
   const headers={'X-Jobmitra-UI':'1'};if(method!=='GET'){this.readEpoch=(this.readEpoch||0)+1;headers['Idempotency-Key']=body?.idempotency_key||this.key(owner,requestScope);if(!(body instanceof Blob))headers['Content-Type']='application/json';}
+  if(method==='GET')return this.read(path);
   const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers,...(body===undefined?{}:{body:body instanceof Blob?body:JSON.stringify(body)})});
-  const result=await response.json();if(!response.ok){const error=Error(typeof result.detail==='string'?result.detail:'Check the required fields and valid values.');error.userFacing=true;error.matches=result.matches||[];error.fieldErrors=result.field_errors||[];if(result.code==='CONTACT_REQUIRED')error.fieldErrors=[{field:'phone',message:error.message}];if(result.code==='DUPLICATE_PHONE')error.fieldErrors=[{field:'phone',message:'A candidate with this mobile number already exists.'}];if(result.code==='DUPLICATE_EMAIL')error.fieldErrors=[{field:'email',message:'A candidate with this email already exists.'}];if(result.code==='CURRENT_SALARY_PERIOD_REQUIRED'||result.code==='EXPECTED_SALARY_PERIOD_REQUIRED')error.fieldErrors=[{field:result.code.startsWith('CURRENT')?'current_salary_period':'expected_salary_period',message:error.message}];throw error;}return result;
+  const result=await response.json();this.readEpoch=(this.readEpoch||0)+1;if(!response.ok){const error=Error(typeof result.detail==='string'?result.detail:'Check the required fields and valid values.');error.userFacing=true;error.matches=result.matches||[];error.fieldErrors=result.field_errors||[];if(result.code==='CONTACT_REQUIRED')error.fieldErrors=[{field:'phone',message:error.message}];if(result.code==='DUPLICATE_PHONE')error.fieldErrors=[{field:'phone',message:'A candidate with this mobile number already exists.'}];if(result.code==='DUPLICATE_EMAIL')error.fieldErrors=[{field:'email',message:'A candidate with this email already exists.'}];if(result.code==='CURRENT_SALARY_PERIOD_REQUIRED'||result.code==='EXPECTED_SALARY_PERIOD_REQUIRED')error.fieldErrors=[{field:result.code.startsWith('CURRENT')?'current_salary_period':'expected_salary_period',message:error.message}];throw error;}return result;
  },
  renderAccess(){
   const label=document.querySelector('.unified-trailing');if(!label)return;
@@ -33,7 +35,8 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
  async loadEmployees(){this.employees=(await this.api('/api/v12/approved/employee-options')).map(e=>({id:e.id,name:e.display_name,active:!!e.is_active}));return this.employees;},
  emptyJD(){return{id:'',company:'',companyId:'',companyContact:'',recruiterId:'',recruiterName:'Unassigned',revision:null,title:'',location:'',workMode:'',skills:'',notes:'',fullJD:'',qualification:'',experienceMin:'',experienceMax:'',salaryMin:'',salaryMax:'',salaryPeriod:'MONTHLY',salaryBasis:'UNKNOWN',vacancies:'',status:'ACTIVE',workflowMode:'UNKNOWN',workflowVersion:0,rounds:[],candidates:[],events:[],createdAt:null,targetDate:null};},
  event(e){const p=e.payload||e.payload_json||{},a=e.after||e.after_json||{};return{type:e.event_type==='COMPANY_SELECTED'||e.event_type==='JOINING_CONFIRMED'?'MOVED':e.event_type==='POOL_ADDED'?'ADDED':e.event_type,at:e.created_at,fromKey:e.from_stage,toKey:e.to_stage,fromName:e.from_label_snapshot,toName:e.to_label_snapshot,fromRoundId:p.from_round_id||e.before?.round_id||e.before_json?.round_id||p.feedback_stage?.round_id||null,toRoundId:p.to_round_id||a.round_id||p.feedback_stage?.round_id||null,feedback:e.event_type==='JOINING_DATE_CORRECTED'?('Joining date: '+(e.before?.joined_on||e.before_json?.joined_on)+' → '+a.joined_on+' · '+(p.reason||'')+' · '+(p.actor_name||'')+' (declared name)'):e.feedback||a.notes||'',feedbackSource:e.feedback_source,workflowVersion:e.workflow_version,scheduledAt:p.scheduledAt||a.details?.scheduledAt,...p};},
- async bootstrap(){
+ async bootstrap(section='jobs'){
+  if(['candidates','companies'].includes(section)){this.snapshot={jobs:[],candidates:[],companies:[],employees:[],resumes:[],events:[],activities:[],placements:[],candidate_sources:[],today:null};this.employees=[];return;}
   const result=await this.api('/api/v12/approved/jd-dashboard');this.dashboardInitial=result;
   this.snapshot={jobs:[],candidates:[],companies:[],resumes:[],events:[],activities:[],placements:[],candidate_sources:[],today:result.calendar.today};
   this.today=result.calendar.today;this.adoptDashboard(result);
@@ -71,11 +74,13 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
  },
  async refreshJD(id,{force=false}={}){
   id=String(id);this.jdReads||=new Map();this.jdEtags||=new Map();
-  if(!force&&this.jdReads.has(id))return this.jdReads.get(id).promise;
-  const ticket={},epoch=this.readEpoch||0;this.jdReads.set(id,ticket);
+  const epoch=this.readEpoch||0;
+  const existing=this.jdReads.get(id),tag=!force?this.jdEtags.get(id):null;
+  if(existing&&existing.epoch===epoch&&(!force||!existing.tag))return existing.promise;
+  const ticket={epoch,force,tag};this.jdReads.set(id,ticket);
   ticket.promise=(async()=>{
-   const headers={'X-Jobmitra-UI':'1'};if(!force&&this.jdEtags.has(id))headers['If-None-Match']=this.jdEtags.get(id);
-   const response=await fetch(`/api/v12/approved/jobs/${id}/state`,{credentials:'same-origin',cache:'no-store',headers});
+   const headers={'X-Jobmitra-UI':'1'};if(tag)headers['If-None-Match']=tag;
+   const response=await fetch(`/api/v12/approved/jobs/${id}/state?compact=true`,{credentials:'same-origin',cache:'no-store',headers});
    if(response.status===304)return false;
    const data=await response.json();if(!response.ok)throw Error(data.detail||'Unable to refresh this JD.');
    if(this.jdReads.get(id)!==ticket||epoch!==(this.readEpoch||0))return false;
@@ -83,7 +88,7 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
    const merge=(a,b)=>{const rows=new Map(a.map(r=>[String(r.id),r]));for(const row of b)rows.set(String(row.id),{...rows.get(String(row.id)),...row});return [...rows.values()];};
    const combined={...old,...data,jobs:merge(old.jobs,data.jobs),candidates:merge(old.candidates,data.candidates),companies:merge(old.companies,data.companies),resumes:old.resumes,candidate_sources:old.candidate_sources||[],events:[...old.events.filter(e=>String(e.job_id)!==id),...data.events],activities:[...old.activities.filter(e=>String(e.job_id)!==id),...data.activities],placements:[...old.placements.filter(e=>String(e.job_id)!==id),...data.placements]};
    this.jdEtags.set(id,response.headers.get('ETag'));this.pollSeconds=data.poll_seconds||15;
-   this.applyState(combined,false);window.dispatchEvent(new CustomEvent('jobmitra-jd-update',{detail:{id,force}}));
+   this.applyState(combined,false);this.reconcileJDHistory?.(id);window.dispatchEvent(new CustomEvent('jobmitra-jd-update',{detail:{id,force}}));
    return true;
   })().finally(()=>{if(this.jdReads.get(id)===ticket)this.jdReads.delete(id);});
   return ticket.promise;
@@ -95,8 +100,9 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
   const actor=await this.authorize();if(!file||!/\.(pdf|docx)$/i.test(file.name)||!file.size||file.size>10*1024*1024)throw Error('Choose a PDF or DOCX up to 10 MB.');
   const digest=await sha256(await file.arrayBuffer());
   const details={...metadata,uploaded_by:actor};
+  this.readEpoch=(this.readEpoch||0)+1;
   const response=await fetch('/api/ats-v2/candidates/'+cid+'/resumes',{method:'POST',credentials:'same-origin',headers:{'X-Jobmitra-UI':'1','Idempotency-Key':this.key(owner,kind+digest+JSON.stringify(details)+JSON.stringify(options)),'X-Resume-Filename':encodeURIComponent(file.name),'X-Resume-Kind':kind,'X-Resume-Reuse-Existing':options.reuseExisting?'1':'0','X-Resume-Metadata':encodeURIComponent(JSON.stringify(details)),'Content-Type':'application/octet-stream'},body:file});
-  const data=await response.json();if(!response.ok)throw Error(data.detail||'Resume was not saved.');
+  const data=await response.json();this.readEpoch=(this.readEpoch||0)+1;if(!response.ok)throw Error(data.detail||'Resume was not saved.');
   const actual=await this.api(`/api/ats-v2/candidates/${cid}/resumes`);if(!actual.some(r=>r.id===data.id&&r.sha256===digest))throw Error('Resume read-back did not confirm the uploaded bytes.');return data;
  },
  async activity(cid,body,owner){await this.authorize();return this.api('/api/v12/approved/candidates/'+cid+'/activity',body,'POST',owner);},
@@ -118,4 +124,5 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
 };
 window.addEventListener('jobmitra-employees-update',()=>native.run(()=>native.loadEmployees()));
 window.addEventListener('unhandledrejection',e=>{e.preventDefault();alert(e.reason?.message||'The action failed. No success was confirmed.');});
+installScopedReads(native);
 installWorkspaceShell(native);

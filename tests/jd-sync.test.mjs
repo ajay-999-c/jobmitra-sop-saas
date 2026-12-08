@@ -26,7 +26,7 @@ test('scoped reads deduplicate and a late pre-mutation response cannot overwrite
  const payload=title=>({jobs:[{id:1,title}],candidates:[],companies:[],events:[],activities:[],placements:[],resumes:[],poll_seconds:15});
  const response=title=>({ok:true,status:200,headers:new Headers({ETag:'"'+title+'"'}),json:async()=>payload(title)});
  try{
-  const first=client.refreshJD(1),duplicate=client.refreshJD(1);assert.equal(requests.length,1);
+  const first=client.refreshJD(1),duplicate=client.refreshJD(1,{force:true});assert.equal(requests.length,1);
   client.readEpoch=1;const newer=client.refreshJD(1,{force:true});assert.equal(requests.length,2);
   requests[1](response('Newer'));await newer;requests[0](response('Older'));await first;await duplicate;
   assert.equal(client.snapshot.jobs[0].title,'Newer');

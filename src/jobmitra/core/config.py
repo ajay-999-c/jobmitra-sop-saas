@@ -21,6 +21,8 @@ class _V12BackendChoice(BaseSettings):
 
 
 class Settings(BaseSettings):
+    http_text_compression_enabled: bool = False
+
     model_config = SettingsConfigDict(
         env_prefix="JOBMITRA_", env_file=PROJECT_ENV_FILE, env_file_encoding="utf-8", extra="ignore"
     )

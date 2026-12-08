@@ -31,15 +31,15 @@ export function installCandidateDirectory(native,root,{match,onPage,profile,acti
    card.addEventListener('click',event=>{const control=event.target.closest('[data-directory-profile]');if(control){event.stopImmediatePropagation();profile(control.dataset.directoryProfile);}},true);
   }
  }
- let currentRows=new Map();
- async function load(resetPage=true){
-  clearTimeout(timer);if(resetPage)page=1;const token=++epoch;loading=false;pager.removeAttribute('aria-busy');if(!active())return;
+ let currentRows=new Map(),lastPage;
+ async function load(resetPage=true,{passive=false}={}){
+  clearTimeout(timer);timer=null;if(resetPage)page=1;const token=++epoch;loading=false;pager.removeAttribute('aria-busy');if(!active())return;
   if($('directoryPeriod').value==='CUSTOM'&&(!$('directoryFrom').value||!$('directoryTo').value||$('directoryFrom').value>$('directoryTo').value)){$('resultExplain').textContent='Choose both dates in order. Both dates are included.';return;}
-  loading=true;pager.setAttribute('aria-busy','true');$('resultExplain').textContent='Loading candidates…';
+  loading=true;if(!passive){pager.setAttribute('aria-busy','true');$('resultExplain').textContent='Loading candidates…';}
   try{
    const data=await native.api('/api/v12/approved/search?'+directoryQuery(root,match(),page,pageSize));
    if(token!==epoch||!active())return;
-   if(data.items.some(row=>!native.people.some(person=>person.id===String(row.id))))await native.refresh();
+   const signature=JSON.stringify(data);if(loaded&&lastPage===signature){if($('resultExplain').textContent)$('resultExplain').textContent='';return;}lastPage=signature;native.adoptCandidates(data.items);
    if(token!==epoch||!active())return;
    if(page>data.pages){page=data.pages;return load(false);}
    currentRows=new Map(data.items.map(r=>[String(r.id),r]));onPage(data.items,data);loaded=true;
@@ -48,5 +48,5 @@ export function installCandidateDirectory(native,root,{match,onPage,profile,acti
   }catch(error){if(token===epoch)$('resultExplain').textContent=error.userFacing?error.message:'Candidates could not be loaded. Your filters are preserved.';}
   finally{if(token===epoch){loading=false;pager.removeAttribute('aria-busy');}}
  }
- return{load,reset,decorate,get loaded(){return loaded;},get loading(){return loading;},suspend(){clearTimeout(timer);++epoch;loading=false;pager.removeAttribute('aria-busy');}};
+ return{load,reset,decorate,get loaded(){return loaded;},get loading(){return loading;},get pending(){return !!timer;},suspend(){clearTimeout(timer);timer=null;++epoch;loading=false;pager.removeAttribute('aria-busy');}};
 }

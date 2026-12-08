@@ -5,7 +5,7 @@ export function createProfileNavigation({activate,hostJD,jdRoot,candidateRoot,wi
  async function openCandidate(id,section='overview'){
   origin=hostJD.hidden?null:{jd:windowRef.JobmitraUnifiedJD.navigationContext(),top:windowRef.scrollY,
    focus:jdRoot.activeElement,scrolls:[...jdRoot.querySelectorAll('.rail,.table-wrap')].map(el=>({left:el.scrollLeft,top:el.scrollTop}))};
-  if(await activate('candidate')===false)return;
+  if(await activate('candidate',{directory:false})===false)return;
   windowRef.JobmitraUnifiedCandidate.openProfile(id,section);
  }
  async function backToJD(){

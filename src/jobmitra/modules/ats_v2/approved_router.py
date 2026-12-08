@@ -106,10 +106,16 @@ def jd_directory(engine: Store, filters: Annotated[JDDashboardFilters, Query()])
 
 
 @router.get("/jobs/{job_id}/state")
-def selected_jd_state(job_id: int, request: Request, response: Response, engine: Store):
+def selected_jd_state(
+    job_id: int, request: Request, response: Response, engine: Store, compact: bool = False
+):
     import hashlib
 
     result = approved.state(engine, job_id)
+    if compact:
+        from .desk_reads import compact_history
+
+        result = compact_history(result)
     result["poll_seconds"] = request.app.state.settings.jd_poll_seconds
     tag = (
         '"'
@@ -128,6 +134,46 @@ def selected_jd_state(job_id: int, request: Request, response: Response, engine:
 @router.get("/state")
 def current_state(engine: Store):
     return approved.state(engine)
+
+
+@router.get("/desk-options")
+def desk_options(engine: Store, response: Response, include_skills: bool = False):
+    from . import desk_reads
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return desk_reads.options(engine, include_skills)
+
+
+@router.get("/companies-summary")
+def companies_summary(engine: Store, response: Response):
+    from . import desk_reads
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return desk_reads.companies(engine)
+
+
+@router.get("/companies/{company_id}/record")
+def company_record(company_id: UUID, engine: Store, response: Response):
+    from . import desk_reads
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return desk_reads.company(engine, str(company_id))
+
+
+@router.get("/candidates/{candidate_id}/state")
+def candidate_state(candidate_id: int, engine: Store, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    from .desk_reads import compact_history
+
+    return compact_history(approved.state(engine, candidate_id=candidate_id))
+
+
+@router.get("/resume-register")
+def resume_register(engine: Store, response: Response):
+    from . import desk_reads
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return desk_reads.documents(engine)
 
 
 @router.get("/workspace-options")

@@ -111,7 +111,7 @@ export function installEmailWorkspace(html){
 }
 
 export function installContextualEmail(native,html,resolve){
- window.addEventListener('jobmitra-email-history-update',event=>void native.run(()=>event.detail?.jobId?native.refreshJD(event.detail.jobId,{force:true}):native.refresh()));
+ window.addEventListener('jobmitra-email-history-update',event=>{native.readEpoch=(native.readEpoch||0)+1;void native.run(()=>event.detail?.jobId?native.refreshJD(event.detail.jobId,{force:true}):event.detail?.candidateId?native.loadCandidate(event.detail.candidateId):Promise.resolve());});
  const overlay=document.getElementById('emailStudioOverlay'),frame=document.getElementById('emailStudioFrame'),heading=overlay.querySelector('.studio-head strong'),original=heading.textContent;let lastFocus=null,epoch=0;
  const close=()=>{overlay.hidden=true;lastFocus?.focus?.();};
  const present=()=>{lastFocus=document.activeElement;heading.textContent=original;frame.hidden=false;const p=document.getElementById('proposalStudioFrame');if(p)p.hidden=true;overlay.hidden=false;document.getElementById('closeEmailStudio').focus();};

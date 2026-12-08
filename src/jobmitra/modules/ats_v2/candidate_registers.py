@@ -158,7 +158,25 @@ def dashboard(engine, filters, now=None):
             ),
             params,
         ).mappings()
+        from .attachment_corrections import removed_sql
+
+        metrics = dict(
+            conn.execute(
+                text(
+                    "SELECT (SELECT count(DISTINCT l.candidate_id) FROM jd_candidates l WHERE NOT ("
+                    + removed_sql("l")
+                    + ")) AS linked,"
+                    + "(SELECT count(*) FROM candidates WHERE "
+                    "json_array_length(skills_json)=0) AS missing_skills,"
+                    "(SELECT count(*) FROM candidates WHERE expected_salary_inr IS NULL) "
+                    "AS missing_salary"
+                )
+            )
+            .mappings()
+            .one()
+        )
         return {
+            "metrics": metrics,
             "total_candidates_all_time": total,
             "new_candidates_selected_period": count,
             "recent": [candidate_dict(row) for row in recent],

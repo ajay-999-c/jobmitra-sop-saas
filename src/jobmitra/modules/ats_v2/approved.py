@@ -148,22 +148,30 @@ def company_revision(row):
     return hashlib.sha256(json.dumps(dict(row), sort_keys=True).encode()).hexdigest()
 
 
-def state(engine, job_id=None):
+def state(engine, job_id=None, *, candidate_id=None):
     with engine.connect() as conn:
         postgres = conn.dialect.name == "postgresql"
         if postgres:
             begin_read(conn)
-        params = {"job": job_id}
+        params = {"job": job_id, "candidate": candidate_id}
         member_ids = "SELECT candidate_id FROM jd_candidates WHERE job_id=:job"
         scoped = job_id is not None
         if scoped:
             one(conn, "job_descriptions", job_id)
+        if candidate_id is not None:
+            one(conn, "candidates", candidate_id)
         people = [
             candidates.candidate_dict(r)
             for r in conn.execute(
                 text(
                     "SELECT * FROM candidates"
-                    + (" WHERE id IN (" + member_ids + ")" if scoped else "")
+                    + (
+                        " WHERE id=:candidate"
+                        if candidate_id is not None
+                        else " WHERE id IN (" + member_ids + ")"
+                        if scoped
+                        else ""
+                    )
                     + " ORDER BY id"
                 ),
                 params,
@@ -175,7 +183,13 @@ def state(engine, job_id=None):
                     text(
                         "SELECT candidate_id,allocation_eligibility FROM "
                         "v_candidate_allocation_eligibility"
-                        + (" WHERE candidate_id IN (" + member_ids + ")" if scoped else "")
+                        + (
+                            " WHERE candidate_id=:candidate"
+                            if candidate_id is not None
+                            else " WHERE candidate_id IN (" + member_ids + ")"
+                            if scoped
+                            else ""
+                        )
                     ),
                     params,
                 ).all()
@@ -219,6 +233,9 @@ def state(engine, job_id=None):
                     + (
                         " WHERE id=(SELECT company_id FROM job_descriptions WHERE id=:job)"
                         if scoped
+                        else " WHERE id IN (SELECT company_id FROM job_descriptions WHERE id IN "
+                        "(SELECT job_id FROM jd_candidates WHERE candidate_id=:candidate))"
+                        if candidate_id is not None
                         else ""
                     )
                     + " ORDER BY company_name_key,id"
@@ -236,7 +253,12 @@ def state(engine, job_id=None):
             else [
                 resumes._resume_public(r)
                 for r in conn.execute(
-                    text("SELECT * FROM candidate_resumes ORDER BY created_at DESC,id DESC")
+                    text(
+                        "SELECT * FROM candidate_resumes"
+                        + (" WHERE candidate_id=:candidate" if candidate_id is not None else "")
+                        + " ORDER BY created_at DESC,id DESC"
+                    ),
+                    params,
                 ).mappings()
             ]
         )
@@ -245,7 +267,13 @@ def state(engine, job_id=None):
             for r in conn.execute(
                 text(
                     "SELECT * FROM recruitment_events WHERE event_type<>'REQUEST_COMPLETED' "
-                    + ("AND job_id=:job " if scoped else "")
+                    + (
+                        "AND candidate_id=:candidate "
+                        if candidate_id is not None
+                        else "AND job_id=:job "
+                        if scoped
+                        else ""
+                    )
                     + "ORDER BY created_at DESC,id DESC"
                 ),
                 params,
@@ -256,7 +284,13 @@ def state(engine, job_id=None):
             for r in conn.execute(
                 text(
                     "SELECT * FROM candidate_activities"
-                    + (" WHERE job_id=:job" if scoped else "")
+                    + (
+                        " WHERE candidate_id=:candidate"
+                        if candidate_id is not None
+                        else " WHERE job_id=:job"
+                        if scoped
+                        else ""
+                    )
                     + " ORDER BY id DESC"
                 ),
                 params,
@@ -273,7 +307,13 @@ def state(engine, job_id=None):
             for r in conn.execute(
                 text(
                     "SELECT * FROM v_company_placement_register"
-                    + (" WHERE job_id=:job" if scoped else "")
+                    + (
+                        " WHERE candidate_id=:candidate"
+                        if candidate_id is not None
+                        else " WHERE job_id=:job"
+                        if scoped
+                        else ""
+                    )
                 ),
                 params,
             ).mappings()
@@ -296,7 +336,7 @@ def state(engine, job_id=None):
             if workspace_store.installed(conn)
             else []
         )
-        requirements = jobs.batch_requirements(conn, job_id)
+        requirements = jobs.batch_requirements(conn, job_id, candidate_id=candidate_id)
     return {
         "candidates": people,
         "candidate_sources": candidate_sources,

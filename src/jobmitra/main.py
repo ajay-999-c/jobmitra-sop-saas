@@ -85,6 +85,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.engine.dispose()
 
     app = FastAPI(title="Jobmitra", version="0.1.0", lifespan=lifespan)
+    from jobmitra.core.compression import TextCompression
+
+    app.add_middleware(TextCompression, enabled=config.http_text_compression_enabled)
     app.add_middleware(CandidateJSONLimit)
     app.add_middleware(ResumeBodyLimit, max_bytes=config.resume_max_bytes)
     app.add_middleware(AtsBodyLimit, max_bytes=config.resume_max_bytes)

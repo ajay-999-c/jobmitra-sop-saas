@@ -163,7 +163,7 @@ export function installCleanJD(native,options){
   if(d.cleanOpenMember){native.openMembership(d.cleanOpenMember,context().job.id);return;}
   if(d.cleanClear!==undefined){s.query='';s.draftQuery='';s.page=1;s.message='';void load();return;}
   if(d.cleanPage){s.page+=Number(d.cleanPage);void load();return;}
-  if(d.cleanProfile){void native.run(async()=>{if(!native.people.some(c=>c.id===d.cleanProfile))await native.refresh();await window.JobmitraUnified.openCandidate(d.cleanProfile);},options.toast);return;}
+  if(d.cleanProfile){void native.run(async()=>{await window.JobmitraUnified.openCandidate(d.cleanProfile);},options.toast);return;}
   if(d.cleanAdd){
    const ctx=context(),jobId=ctx.job.id,candidate=s.result?.items.find(c=>String(c.id)===d.cleanAdd),key=jobId+':'+d.cleanAdd;
    if(!candidate||ctx.disabled||!allocation(candidate,ctx.job).allowed||busy.has(key))return;

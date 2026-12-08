@@ -468,6 +468,7 @@ def test_bootstrap_query_count_does_not_grow_per_candidate(pg_store):
             event.remove(engine, "before_cursor_execute", capture)
         return len(statements), result
 
+    counted()  # Warm the existing schema-capability cache on both sides.
     small, _ = counted()
     for index in range(20):
         candidates.create_candidate(
