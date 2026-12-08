@@ -28,3 +28,8 @@ src/jobmitra/static/ats_v2/onboarding-documents.mjs text eol=lf
 "Jobmitra_Selection_Confirmation_Template (4).html" -text
 src/jobmitra/static/ats_v2/selection-email.html text eol=lf
 src/jobmitra/modules/ats_v2/joining_date_v1.sql text eol=lf
+# Lazy workspace components and generated styles must also pass byte-exact checks on Windows.
+src/jobmitra/static/ats_v2/approved-*.mjs text eol=lf
+src/jobmitra/static/ats_v2/jd-clean.css text eol=lf
+src/jobmitra/static/ats_v2/jd-workspace.css text eol=lf
+src/jobmitra/static/ats_v2/email-workspace.css text eol=lf
