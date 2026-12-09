@@ -1,6 +1,6 @@
-"""LocalSystem-only OAuth vault: pinned NTFS handles, private ACLs and user DPAPI.
+"""LocalSystem-only OAuth vault: private NTFS with explicit DPAPI or JSON storage.
 
-No plaintext fallback, ACL repair, machine-wide DPAPI scope or shell crypto.
+No implicit plaintext fallback, ACL repair, machine-wide DPAPI scope or shell crypto.
 The proposal store's unchanged native validation also rejects links and junctions.
 """
 
@@ -36,7 +36,7 @@ FORMAT = "jobmitra-gmail-dpapi-current-user-v1"
 ENTROPY = b"Jobmitra-Gmail-LocalSystem-v1"
 UNSAFE = (
     "Gmail Windows OAuth storage is unavailable or unsafe; "
-    "verify LocalSystem, NTFS ACLs and DPAPI files."
+    "verify LocalSystem, protected NTFS ACLs and the configured storage mode."
 )
 STORAGE_ERRORS = (AtsError, OSError, AttributeError, ValueError, TypeError, KeyError)
 
@@ -80,11 +80,13 @@ class Native(Win32):
         self.check(c.get_last_error() == 1008)  # ERROR_NO_TOKEN: not impersonating.
         self.bind(self.k, "LockFileEx", [P, D, D, D, D, P], B)
         self.bind(self.k, "UnlockFileEx", [P, D, D, D, P], B)
-        self.crypto = c.WinDLL("crypt32", use_last_error=True)
-        self.bind(self.crypto, "CryptProtectData", [P, c.c_wchar_p, P, P, P, D, P], B)
-        self.bind(self.crypto, "CryptUnprotectData", [P, P, P, P, P, D, P], B)
 
     def crypt(self, value, *, decrypt=False):
+        # Plaintext mode never needs or initializes DPAPI.
+        if not hasattr(self, "crypto"):
+            self.crypto = c.WinDLL("crypt32", use_last_error=True)
+            self.bind(self.crypto, "CryptProtectData", [P, c.c_wchar_p, P, P, P, D, P], B)
+            self.bind(self.crypto, "CryptUnprotectData", [P, P, P, P, P, D, P], B)
         if not value or len(value) > LIMIT:
             raise GmailError("Gmail encrypted OAuth data has an invalid size.")
         buffer, entropy = c.create_string_buffer(value), c.create_string_buffer(ENTROPY)
@@ -174,8 +176,18 @@ def paths(settings):
         raise GmailError(UNSAFE, reconnect=True) from None
 
 
+def storage_mode(settings):
+    mode = settings.gmail_windows_storage
+    if mode not in {"dpapi", "plaintext_json"}:
+        raise GmailError("Choose Windows Gmail storage: dpapi or plaintext_json.")
+    return mode
+
+
 class Vault:
-    def __init__(self, api=None):
+    def __init__(self, api=None, *, storage="dpapi"):
+        if storage not in {"dpapi", "plaintext_json"}:
+            raise GmailError("Choose Windows Gmail storage: dpapi or plaintext_json.")
+        self.storage = storage
         self.api = api or Native()
         if self.api.actor != SYSTEM:
             raise GmailError("Windows Gmail requires the NSSM LocalSystem identity.")
@@ -217,7 +229,23 @@ class Vault:
         return envelope
 
     def read(self, path):
-        return self.unseal(self.bytes(path))
+        blob = self.bytes(path)
+        if self.storage == "dpapi":
+            return self.unseal(blob)
+        value = json.loads(blob)
+        if not isinstance(value, dict) or "format" in value or "payload" in value:
+            raise GmailError("Plaintext JSON mode requires an OAuth JSON object.")
+        return value
+
+    def serialize(self, value):
+        if self.storage == "dpapi":
+            return self.seal(value)
+        if not isinstance(value, dict) or "format" in value or "payload" in value:
+            raise GmailError("Plaintext JSON mode requires an OAuth JSON object.")
+        blob = json.dumps(value, separators=(",", ":")).encode("utf-8")
+        if len(blob) > LIMIT:
+            raise GmailError("Gmail OAuth document exceeds the safe limit.")
+        return blob
 
     def require_absent(self, path):
         path = location(path)
@@ -235,17 +263,17 @@ class Vault:
         path = location(path)
         # CREATE_NEW: enrollment must never overwrite existing credentials/tokens.
         with self.store.root(path.parent):
-            self.store.publish(path.parent, path.name, self.seal(value))
+            self.store.publish(path.parent, path.name, self.serialize(value))
         if self.read(path) != value:
-            raise GmailError("Gmail encrypted file verification failed.")
+            raise GmailError("Gmail OAuth file verification failed.")
 
     def persist(self, path, value):
         path = location(path)
         with self.store.root(path.parent) as canonical:
-            self.read(path)  # Validate existing private encrypted destination before replacement.
+            self.read(path)  # Validate the private destination before replacement.
             target = canonical + "\\" + path.name
             temporary = canonical + "\\gmail-refresh-" + uuid4().hex + ".tmp"
-            encrypted = self.seal(value)
+            blob = self.serialize(value)
             renamed = False
             with self.api.open(temporary, create=True) as handle:
                 try:
@@ -253,7 +281,7 @@ class Vault:
                     self.api.private(handle)
                     if self.api.final(handle).casefold() != temporary.casefold():
                         raise GmailError("Gmail refresh file identity changed.")
-                    self.api.write(handle, encrypted)  # FlushFileBuffers before rename.
+                    self.api.write(handle, blob)  # FlushFileBuffers before rename.
                     self.api.rename(handle, target)  # Same-directory, same-NTFS-volume replacement.
                     renamed = True
                     self.api.info(handle)
@@ -272,7 +300,7 @@ class Vault:
 def token_lock(settings):
     try:
         client, token = paths(settings)
-        vault = Vault()
+        vault = Vault(storage=storage_mode(settings))
         with vault.store.root(token.parent) as canonical:
             with vault.api.locked(canonical + "\\" + key(token.name + ".lock")):
                 yield client, token
@@ -280,15 +308,15 @@ def token_lock(settings):
         raise GmailError(UNSAFE, reconnect=True) from None
 
 
-def read(path):
+def read(path, *, storage="dpapi"):
     try:
-        return Vault().read(path)
+        return Vault(storage=storage).read(path)
     except STORAGE_ERRORS:
         raise GmailError(UNSAFE, reconnect=True) from None
 
 
-def persist(path, serialized):
+def persist(path, serialized, *, storage="dpapi"):
     try:
-        Vault().persist(path, json.loads(serialized))
+        Vault(storage=storage).persist(path, json.loads(serialized))
     except STORAGE_ERRORS:
         raise GmailError(UNSAFE, reconnect=True) from None

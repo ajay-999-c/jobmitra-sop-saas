@@ -238,7 +238,20 @@ def test_dpapi_uses_current_user_no_ui_and_frees_output(decrypt):
     api.k.LocalFree.assert_called_once()
 
 
-def test_live_windows_candidate_switch_send_history_and_duplicate_guard(win_settings, store, vault):
+@pytest.mark.parametrize("storage", ["dpapi", "plaintext_json"])
+def test_live_windows_candidate_switch_send_history_and_duplicate_guard(
+    win_settings, store, vault, storage
+):
+    value, api, client_path, token_path = vault
+    if storage == "plaintext_json":
+        for path in (client_path, token_path):
+            document = value.read(path)
+            canonical = next(key for key in api.files if key.endswith("\\" + path.name))
+            api.files[canonical] = json.dumps(document).encode("utf-8")
+        api.crypt = Mock(side_effect=AssertionError("Plaintext mode must not call DPAPI"))
+    win_settings = win_settings.model_copy(
+        update={"gmail_windows_storage": storage, "gmail_sender": "hr@jobmitra.com"}
+    )
     people = [
         candidates.create_candidate(store[0], CandidateCreate(full_name=name, email=email))
         for name, email in [
@@ -259,6 +272,7 @@ def test_live_windows_candidate_switch_send_history_and_duplicate_guard(win_sett
         msg = BytesParser(policy=policy.default).parsebytes(
             base64.urlsafe_b64decode(kwargs["body"]["raw"])
         )
+        assert str(msg["From"]) == "hr@jobmitra.com"
         outgoing.append(str(msg["To"]))
         return SimpleNamespace(
             execute=lambda **_: {"id": "mock-" + str(len(outgoing)), "threadId": "mock-thread"}
@@ -329,6 +343,7 @@ def test_live_windows_candidate_switch_send_history_and_duplicate_guard(win_sett
         {"gmail_mode": "invalid"},
         {"gmail_deployment": "invalid"},
         {"gmail_deployment": "mac_loopback"},
+        {"gmail_windows_storage": "auto"},
     ],
 )
 def test_gmail_configuration_failure_does_not_crash_recruitment(win_settings, store, change):

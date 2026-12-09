@@ -1,6 +1,79 @@
 # HR Gmail activation — JobmitraV12Performance
 
-Configuration-only procedure. No database migration, test email, NSSM setting change or application patch is required. The Mac integration was verified with the current HR OAuth pair; native Windows enrollment must still be verified on Windows.
+No database migration, new OAuth grant, test email or NSSM setting change is required.
+Use the latest `feature/performance-optimization` code for the explicit plaintext
+mode below. Existing DPAPI deployments keep their default behavior. Native Windows
+verification must be performed on the target service; automated Windows API tests
+are simulations on macOS.
+
+## Direct JSON storage (explicit opt-in; no enrollment)
+
+Set these entries in the private ENV actually used by `JobmitraV12Performance`:
+
+```dotenv
+JOBMITRA_GMAIL_ENABLED=true
+JOBMITRA_GMAIL_DEPLOYMENT=windows_office
+JOBMITRA_GMAIL_WINDOWS_STORAGE=plaintext_json
+JOBMITRA_GMAIL_MODE=live
+JOBMITRA_GMAIL_SENDER=hr@jobmitra.com
+JOBMITRA_GMAIL_CREDENTIALS_FILE=D:/JobmitraData/secrets/gmail/gmail_credentials.hr.source.json
+JOBMITRA_GMAIL_TOKEN_FILE=D:/JobmitraData/secrets/gmail/gmail_token.hr.source.json
+```
+
+Keep LocalSystem, Office LAN authorization and the existing PostgreSQL settings.
+There is no PsExec, scheduled provisioning task, DPAPI file or new dependency for
+this mode. The existing JSON pair must match and authorize only `gmail.send`.
+The token file becomes the runtime token and is atomically updated on refresh;
+the client file is read-only to the application. There is no format autodetection
+or automatic conversion between plaintext and DPAPI.
+
+### Remove unauthorized ACL entries before activation
+
+`untrusted_allow_ace` means the directory/file grants an Allow ACE to a SID outside
+LocalSystem/Administrators. Changing storage mode does not fix that ACL. The native
+check remains mandatory. Run this once in **Administrator PowerShell**, with the
+service stopped. It sets protected DACLs on only the Gmail root, the two selected
+files and their token lock if present. It preserves file contents and earlier
+DPAPI files; it does not recursively reset `D:\` or other document stores.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Stop-Service JobmitraV12Performance
+(Get-Service JobmitraV12Performance).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
+$root = 'D:\JobmitraData\secrets\gmail'
+$token = Join-Path $root 'gmail_token.hr.source.json'
+$paths = @($root,(Join-Path $root 'gmail_credentials.hr.source.json'),$token)
+if (Test-Path -LiteralPath ($token+'.lock')) { $paths += ($token+'.lock') }
+if ((Get-Volume -DriveLetter D).FileSystem -ne 'NTFS') { throw 'Local NTFS required' }
+foreach ($path in $paths) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.LinkType) { throw "Links are not allowed: $path" }
+    $ancestor = if ($item.PSIsContainer) { $item } else { $item.Directory }
+    while ($null -ne $ancestor) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse ancestor refused' }
+        $ancestor = $ancestor.Parent
+    }
+    $rules = if ($item.PSIsContainer) { '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' } else { '(A;;FA;;;SY)(A;;FA;;;BA)' }
+    $acl = Get-Acl -LiteralPath $path
+    $acl.SetSecurityDescriptorSddlForm(('D:P'+$rules),[Security.AccessControl.AccessControlSections]::Access)
+    Set-Acl -LiteralPath $path -AclObject $acl
+    & icacls.exe $path /setowner '*S-1-5-18'
+    if ($LASTEXITCODE -ne 0) { throw 'SYSTEM ownership failed' }
+}
+Start-Service JobmitraV12Performance
+Invoke-RestMethod 'http://192.168.1.51:8000/api/v12/gmail/status'
+```
+
+The status must report `Gmail Connected`, `sender=hr@jobmitra.com` and `mode=live`.
+Status never sends email; it can refresh an expired token. NTFS, ownership,
+reparse-point/hard-link checks, locking and flush/atomic-rename validation are
+identical in both modes. The app does not silently repair permissions. Plaintext
+JSON is not encrypted at rest: keep these files out of Git and ordinary-user
+backups. System administrators and LocalSystem remain trusted.
+
+**For this mode, stop here.** The rest of this page is the optional DPAPI procedure.
+
+## Optional DPAPI enrollment
 
 Do not run `setup_windows_gmail.ps1` for this account: that installer currently asserts the old `jobmitra@gmail.com` sender. Use the existing, sender-independent `protect_windows_gmail.py` helper below.
 
@@ -86,6 +159,7 @@ notepad.exe $envFile
 ```dotenv
 JOBMITRA_GMAIL_ENABLED=false
 JOBMITRA_GMAIL_DEPLOYMENT=windows_office
+JOBMITRA_GMAIL_WINDOWS_STORAGE=dpapi
 JOBMITRA_GMAIL_MODE=live
 JOBMITRA_GMAIL_SENDER=hr@jobmitra.com
 JOBMITRA_GMAIL_CREDENTIALS_FILE=D:/JobmitraData/secrets/gmail/gmail_credentials.hr.dpapi.json

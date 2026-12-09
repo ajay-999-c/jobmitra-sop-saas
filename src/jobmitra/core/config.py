@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     gmail_enabled: bool = False
     # Gmail-only validation is nonfatal to recruitment startup.
     gmail_deployment: str = "mac_loopback"
+    gmail_windows_storage: str = "dpapi"
     gmail_sender: str = ""
     gmail_credentials_file: Path | None = None
     gmail_token_file: Path | None = None

@@ -63,6 +63,10 @@ def validate_configuration(settings):
     if settings.gmail_deployment == "windows_office":
         from jobmitra.core.office_lan import OfficePolicy
 
+        from .gmail_windows import storage_mode
+
+        storage_mode(settings)
+
         try:
             policy = OfficePolicy.from_settings(settings)
         except RuntimeError:
@@ -89,11 +93,11 @@ def validate_configuration(settings):
         raise GmailError("Gmail test JD IDs must be positive canonical IDs.") from None
 
 
-def _private_file(path):
+def _private_file(path, *, storage="dpapi"):
     if sys.platform == "win32":
         from .gmail_windows import read
 
-        return read(path)
+        return read(path, storage=storage)
     info = path.lstat()
     if (
         not stat.S_ISREG(info.st_mode)
@@ -159,11 +163,11 @@ def token_lock(settings):
             os.close(fd)
 
 
-def _persist(path, credentials):
+def _persist(path, credentials, *, storage="dpapi"):
     if sys.platform == "win32":
         from .gmail_windows import persist
 
-        persist(path, credentials.to_json())
+        persist(path, credentials.to_json(), storage=storage)
         return
     fd, name = tempfile.mkstemp(prefix=".gmail-refresh-", dir=path.parent)
     try:
@@ -206,11 +210,12 @@ def credentials(settings):
 
     try:
         with token_lock(settings) as (client_path, token_path):
-            document = _private_file(client_path)
+            storage = settings.gmail_windows_storage
+            document = _private_file(client_path, storage=storage)
             if not isinstance(document, dict):
                 raise GmailError("Gmail OAuth client document is invalid.", reconnect=True)
             client = document.get("installed", {})
-            token = _private_file(token_path)
+            token = _private_file(token_path, storage=storage)
             validate_oauth_pair(client, token)
             value = Credentials.from_authorized_user_info(token, scopes=[SCOPE])
             if hashlib.sha256((value.token or "").encode()).hexdigest() in _reconnect_tokens:
@@ -223,7 +228,7 @@ def credentials(settings):
                     raise GmailError(
                         "Reconnect Gmail with send-only authorization.", reconnect=True
                     )
-                _persist(token_path, value)
+                _persist(token_path, value, storage=storage)
             return value
     except GmailError:
         raise

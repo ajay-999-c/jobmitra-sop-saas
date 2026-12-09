@@ -57,7 +57,8 @@ try:
     check('Windows Office Gmail policy',lambda:helper.gmail.validate_configuration(s.model_copy(update={'gmail_enabled':True})))
     client,token=check('configured Windows paths',lambda:w.paths(s))
     r['paths']={'credentials':str(client),'token':str(token)}
-    v=check('LocalSystem identity/native APIs',w.Vault)
+    r['storage_mode']=w.storage_mode(s)
+    v=check('LocalSystem identity/native APIs',lambda:w.Vault(storage=r['storage_mode']))
     r['process_sid']=v.api.actor
     def directory():
         with v.store.root(client.parent):pass
@@ -67,7 +68,7 @@ try:
         blob=check(label+' file access/ACL/link checks',lambda:v.bytes(path))
         envelope=check(label+' JSON parsing',lambda:json.loads(blob))
         r['dpapi_envelope'][label]=isinstance(envelope,dict) and envelope.get('format')==w.FORMAT
-        check(label+' DPAPI envelope/decryption',lambda:v.unseal(blob))
+        check(label+' configured storage decoding',lambda:v.read(path))
     check('existing enrollment helper/OAuth pair (no refresh)',lambda:helper.run(s))
     def lock():
         with w.token_lock(s):pass

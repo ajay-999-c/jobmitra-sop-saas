@@ -1,6 +1,6 @@
-"""Explicit LocalSystem DPAPI enrollment/check. Never sends email or changes a DB.
+"""Explicit LocalSystem OAuth storage check / DPAPI enrollment. No email or DB writes.
 
-Default: read-only check of the configured encrypted files, without token refresh.
+Default: read-only check of the configured storage mode, without token refresh.
 --provision reads two operator-supplied, protected plaintext files and creates new
 encrypted configured files. Existing destinations and source files are never replaced.
 """
@@ -23,8 +23,11 @@ def run(settings, *, client_source=None, token_source=None, refresh_check=False)
     # Check policy even while the administrator correctly keeps sending disabled.
     gmail.validate_configuration(settings.model_copy(update={"gmail_enabled": True}))
     client, token = windows.paths(settings)
-    vault = windows.Vault()
+    mode = windows.storage_mode(settings)
+    vault = windows.Vault(storage=mode)
     if client_source is not None:
+        if mode != "dpapi":
+            raise gmail.GmailError("Plaintext JSON uses existing files; enrollment is unnecessary.")
         source_client, source_token = (
             windows.location(client_source),
             windows.location(token_source),
@@ -51,7 +54,8 @@ def run(settings, *, client_source=None, token_source=None, refresh_check=False)
     return {
         "status": "PASS",
         "identity": "LocalSystem",
-        "encryption": "DPAPI CurrentUser",
+        "encryption": "DPAPI CurrentUser" if mode == "dpapi" else "None (private NTFS JSON)",
+        "storage_mode": mode,
         "private_ntfs_validation": "PASS",
         "send_scope_only": True,
         "token_refresh_checked": refresh_check,

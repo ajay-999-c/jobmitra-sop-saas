@@ -1,7 +1,9 @@
 # Windows Gmail enrollment without full-drive encryption
 
 For the current `hr@jobmitra.com` account and `JobmitraV12Performance` service,
-follow [HR Gmail activation](gmail-windows-hr.md). The consolidated installer below
+follow [HR Gmail activation](gmail-windows-hr.md), including the explicitly selected
+`plaintext_json` option that uses existing protected JSON files without enrollment.
+This page describes DPAPI, which remains the default. The consolidated installer below
 hardcodes the historical `jobmitra@gmail.com` account and must not be used to
 enroll the HR account. The manual examples below retain that historical account.
 

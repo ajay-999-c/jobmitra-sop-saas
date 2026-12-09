@@ -323,8 +323,10 @@ The current sender is `hr@jobmitra.com`. Follow the
 `JobmitraV12Performance` LocalSystem service on port 8000. Gmail remains disabled
 in the public ENV examples until private enrollment and verification pass.
 
-Use the existing authorized HR client/token pair and new LocalSystem DPAPI
-destinations with protected NTFS permissions. Preserve earlier encrypted files,
+Use the existing authorized HR client/token pair. Explicitly select
+`JOBMITRA_GMAIL_WINDOWS_STORAGE=plaintext_json` for existing protected OAuth JSON
+files, or retain the default `dpapi` mode and its encrypted destinations.
+Both modes require LocalSystem and the same protected NTFS permissions. Preserve earlier encrypted files,
 PostgreSQL settings, Office LAN authorization and NSSM configuration. The legacy
 all-in-one Gmail setup script asserts the old sender; use the sender-independent
 `protect_windows_gmail.py` helper through the runbook instead. No database migration
