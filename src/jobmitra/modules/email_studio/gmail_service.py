@@ -55,6 +55,17 @@ def address(value):
     return value.lower()
 
 
+def sender_header(settings):
+    name = getattr(settings, "gmail_sender_name", "Jobmitra")
+    if not isinstance(name, str) or len(name) > 200 or any(
+        ord(char) < 32 or ord(char) == 127 for char in name
+    ):
+        raise GmailError(
+            "Use a sender display name up to 200 characters without control characters."
+        )
+    return formataddr((name.strip(), address(settings.gmail_sender)), charset="utf-8")
+
+
 def validate_configuration(settings):
     if not settings.gmail_enabled:
         return
@@ -81,7 +92,7 @@ def validate_configuration(settings):
         raise GmailError(
             "Gmail sending requires explicit Mac loopback development in test or live mode."
         )
-    address(settings.gmail_sender)
+    sender_header(settings)
     if settings.gmail_mode == "test" and (
         address(settings.gmail_test_recipient) != "pooja.jobmitra@gmail.com"
     ):
@@ -356,7 +367,7 @@ def message(settings, data, reference, *, recipient=None, recipients=None):
     if not data.plain.strip() or not data.html.strip():
         raise GmailError("Review both the email preview and subject before sending.")
     result = EmailMessage()
-    result["From"] = address(settings.gmail_sender)
+    result["From"] = sender_header(settings)
     if settings.gmail_mode == "live" and recipient is None and recipients is None:
         raise GmailError("Resolve the canonical candidate recipient before live sending.")
     if recipients is not None:

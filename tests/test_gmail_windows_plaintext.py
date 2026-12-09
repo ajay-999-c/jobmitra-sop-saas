@@ -253,7 +253,7 @@ def test_plaintext_transport_preserves_offer_attachment_bytes_and_hr_sender(plai
     )
     raw = gmail.message(settings, data, str(data.reference), recipient=data.actual_recipient)
     message = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(raw))
-    assert str(message["From"]) == "hr@jobmitra.com"
+    assert str(message["From"]) == "Jobmitra <hr@jobmitra.com>"
     assert str(message["To"]) == "candidate@example.test"
     assert next(message.iter_attachments()).get_payload(decode=True) == blob
     service = Mock()

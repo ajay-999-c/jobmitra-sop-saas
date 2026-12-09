@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     gmail_deployment: str = "mac_loopback"
     gmail_windows_storage: str = "dpapi"
     gmail_sender: str = ""
+    gmail_sender_name: str = "Jobmitra"
     gmail_credentials_file: Path | None = None
     gmail_token_file: Path | None = None
     gmail_mode: str = "test"

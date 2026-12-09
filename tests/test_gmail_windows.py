@@ -272,7 +272,7 @@ def test_live_windows_candidate_switch_send_history_and_duplicate_guard(
         msg = BytesParser(policy=policy.default).parsebytes(
             base64.urlsafe_b64decode(kwargs["body"]["raw"])
         )
-        assert str(msg["From"]) == "hr@jobmitra.com"
+        assert str(msg["From"]) == "Jobmitra <hr@jobmitra.com>"
         outgoing.append(str(msg["To"]))
         return SimpleNamespace(
             execute=lambda **_: {"id": "mock-" + str(len(outgoing)), "threadId": "mock-thread"}

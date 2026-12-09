@@ -16,6 +16,7 @@ JOBMITRA_GMAIL_DEPLOYMENT=windows_office
 JOBMITRA_GMAIL_WINDOWS_STORAGE=plaintext_json
 JOBMITRA_GMAIL_MODE=live
 JOBMITRA_GMAIL_SENDER=hr@jobmitra.com
+JOBMITRA_GMAIL_SENDER_NAME=Jobmitra
 JOBMITRA_GMAIL_CREDENTIALS_FILE=D:/JobmitraData/secrets/gmail/gmail_credentials.hr.source.json
 JOBMITRA_GMAIL_TOKEN_FILE=D:/JobmitraData/secrets/gmail/gmail_token.hr.source.json
 ```
@@ -162,6 +163,7 @@ JOBMITRA_GMAIL_DEPLOYMENT=windows_office
 JOBMITRA_GMAIL_WINDOWS_STORAGE=dpapi
 JOBMITRA_GMAIL_MODE=live
 JOBMITRA_GMAIL_SENDER=hr@jobmitra.com
+JOBMITRA_GMAIL_SENDER_NAME=Jobmitra
 JOBMITRA_GMAIL_CREDENTIALS_FILE=D:/JobmitraData/secrets/gmail/gmail_credentials.hr.dpapi.json
 JOBMITRA_GMAIL_TOKEN_FILE=D:/JobmitraData/secrets/gmail/gmail_token.hr.dpapi.json
 JOBMITRA_GMAIL_TEST_RECIPIENT=
