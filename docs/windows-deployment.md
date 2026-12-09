@@ -315,3 +315,17 @@ the [standalone diagnostic instructions](windows-proposal-storage-diagnostics.md
 For complete failure coverage, sanitization details and log collection, see
 [application storage diagnostics](windows-document-storage-logging.md).
 No credentials, candidate details or document contents belong in shared logs.
+
+## Optional HR Gmail configuration
+
+The current sender is `hr@jobmitra.com`. Follow the
+[HR Gmail activation runbook](gmail-windows-hr.md) for the existing
+`JobmitraV12Performance` LocalSystem service on port 8000. Gmail remains disabled
+in the public ENV examples until private enrollment and verification pass.
+
+Use the existing authorized HR client/token pair and new LocalSystem DPAPI
+destinations with protected NTFS permissions. Preserve earlier encrypted files,
+PostgreSQL settings, Office LAN authorization and NSSM configuration. The legacy
+all-in-one Gmail setup script asserts the old sender; use the sender-independent
+`protect_windows_gmail.py` helper through the runbook instead. No database migration
+or test email is required for this configuration procedure.

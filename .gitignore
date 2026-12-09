@@ -137,6 +137,7 @@ venv/
 !/.env.v12.postgres.example
 
 # Gmail OAuth files must stay in an external private directory.
-gmail_credentials.json
-gmail_token.json
-gmail_token.json.lock
+gmail_credentials*.json
+gmail_token*.json
+gmail_token*.json.lock
+gmail-refresh-recovery-*.json

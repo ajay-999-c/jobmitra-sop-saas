@@ -1,5 +1,10 @@
 # Windows Gmail enrollment without full-drive encryption
 
+For the current `hr@jobmitra.com` account and `JobmitraV12Performance` service,
+follow [HR Gmail activation](gmail-windows-hr.md). The consolidated installer below
+hardcodes the historical `jobmitra@gmail.com` account and must not be used to
+enroll the HR account. The manual examples below retain that historical account.
+
 Use the existing LocalSystem-only Gmail implementation. No application change,
 BitLocker enablement, PostgreSQL migration or test email is needed for this procedure.
 It reads existing files in memory and creates **new DPAPI-encrypted runtime files**.
@@ -21,7 +26,7 @@ Manual Uvicorn under an Administrator is not LocalSystem. The message
 `Windows Gmail requires the NSSM LocalSystem identity` is expected from that
 identity and must not be bypassed. Run checks under the service identity below.
 
-## Consolidated Administrator setup (recommended)
+## Consolidated Administrator setup (historical sender only)
 
 Use the complete [setup_windows_gmail.ps1](../scripts/setup_windows_gmail.ps1)
 instead of executing the manual blocks below as well. It wraps the existing
