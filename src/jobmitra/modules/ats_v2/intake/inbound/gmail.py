@@ -1,60 +1,17 @@
-import json
-import os
+import re
 import time
+from urllib.parse import urlsplit
 
 import httplib2
 from google.auth.exceptions import RefreshError, TransportError
-from google.oauth2.credentials import Credentials
-from google_auth_httplib2 import AuthorizedHttp, Request
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from .config import Problem, atomic, read
+from jobmitra.modules.email_studio import gmail_oauth as oauth
 
-SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-TOKEN_URL = "https://oauth2.googleapis.com/token"
-REAUTH = "Gmail authorization missing or revoked. Contact the mailbox administrator."
+from .config import Problem
 
-
-def oauth_file(path):
-    if os.name == "nt":
-        from jobmitra.modules.email_studio.gmail_windows import Vault
-
-        return Vault(storage="dpapi").read(path)
-    return json.loads(read(path, secret=True))
-
-
-def save_token(path, serialized):
-    if os.name == "nt":
-        from jobmitra.modules.email_studio.gmail_windows import Vault
-
-        Vault(storage="dpapi").persist(path, json.loads(serialized))
-    else:
-        atomic(path, serialized)
-
-
-def client(settings):
-    config = oauth_file(settings.credentials)
-    desktop = config.get("installed", {})
-    if (
-        desktop.get("auth_uri")
-        not in (
-            "https://accounts.google.com/o/oauth2/auth",
-            "https://accounts.google.com/o/oauth2/v2/auth",
-        )
-        or desktop.get("token_uri") != TOKEN_URL
-    ):
-        raise Problem("Use a Google Desktop OAuth client.")
-    return desktop
-
-
-def validate(creds):
-    if (
-        not creds.refresh_token
-        or set(creds.scopes or []) != {SCOPE}
-        or set(creds.granted_scopes or [SCOPE]) != {SCOPE}
-    ):
-        raise Problem("Authorize offline access with Gmail read-only permission only.")
+REAUTH = "Gmail authorization missing or revoked. Authorize Gmail send and read-only access."
 
 
 def retry(operation):
@@ -91,55 +48,67 @@ class Unavailable(Problem):
     """Mailbox-wide failure after bounded retries."""
 
 
-class Gmail:
-    def __init__(self, settings, creds=None):
+class ReadOnlyHTTP:
+    """The shared bearer can send. Only allow the three Inbox GET resources here."""
+
+    def __init__(self, settings):
         self.settings = settings
-        self.initial = creds is not None
-        if creds is None:
-            if not settings.token.exists() or not settings.account():
-                raise Problem(REAUTH)
-            desktop = client(settings)
-            info = oauth_file(settings.token)
-            if (
-                info.get("token_uri") != TOKEN_URL
-                or info.get("scopes") != [SCOPE]
-                or any(info.get(k) != desktop[k] for k in ("client_id", "client_secret"))
-            ):
-                raise Problem(REAUTH)
-            creds = Credentials.from_authorized_user_info(info, scopes=[SCOPE])
-        validate(creds)
-        self.creds = creds
         self.transport = httplib2.Http(timeout=30)
-        http = AuthorizedHttp(creds, http=self.transport, max_refresh_attempts=0)
+        self.value = None
+
+    def authorize(self, rejected=None):
+        if rejected or not self.value or not self.value.valid:
+            try:
+                self.value = oauth.credentials(self.settings, shared=True, rejected=rejected)
+            except oauth.GmailError as exc:
+                if exc.reconnect:
+                    raise Problem(REAUTH) from None
+                raise TransportError("Gmail authorization temporarily unavailable.") from None
+        return self.value.token
+
+    def request(self, uri, method="GET", body=None, headers=None, **kwargs):
+        url = urlsplit(uri)
+        if (
+            method != "GET"
+            or body is not None
+            or url.scheme != "https"
+            or url.netloc != "gmail.googleapis.com"
+            or not re.fullmatch(
+                r"/gmail/v1/users/me/messages(?:/[\w-]+(?:/attachments/[\w-]+)?)?", url.path
+            )
+        ):
+            raise Problem("Unexpected Gmail Inbox operation.")
+
+        def fetch(token):
+            return self.transport.request(
+                uri,
+                method="GET",
+                redirections=0,
+                headers={**(headers or {}), "authorization": "Bearer " + token},
+            )
+
+        token = self.authorize()
+        response, content = fetch(token)
+        if response.status == 401:
+            return fetch(self.authorize(rejected=token))
+        return response, content
+
+
+class Gmail:
+    def __init__(self, settings):
+        self.settings = settings
+        self.http = ReadOnlyHTTP(settings.oauth)
         self.users = build(
-            "gmail", "v1", http=http, cache_discovery=False, static_discovery=True
+            "gmail", "v1", http=self.http, cache_discovery=False, static_discovery=True
         ).users()
 
-    def refresh(self):
-        retry(lambda: self.creds.refresh(Request(self.transport)))
-        validate(self.creds)
-        if not self.initial:
-            save_token(self.settings.token, self.creds.to_json())
-
     def call(self, request):
-        if not self.creds.valid:
-            self.refresh()
-
-        def execute():
-            try:
-                return request.execute(num_retries=0)
-            except HttpError as e:
-                if e.resp.status != 401:
-                    raise
-                self.refresh()
-                return request.execute(num_retries=0)
-
-        return retry(execute)
+        return retry(lambda: request.execute(num_retries=0))
 
     def profile(self):
-        address = self.call(self.users.getProfile(userId="me"))["emailAddress"].lower()
-        self.settings.verify(address)
-        return address
+        # Authorization verifies users/me/profile before releasing the access token.
+        retry(self.http.authorize)
+        return self.settings.expected
 
     def pages(self, start, end):
         query = (

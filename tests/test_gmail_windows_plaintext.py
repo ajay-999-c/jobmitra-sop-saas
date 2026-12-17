@@ -175,7 +175,7 @@ def test_bad_json_or_oauth_pair_disables_sending_without_secret_disclosure(plain
         blob = b'{"token":"mock-secret'
     else:
         key, replacement = {
-            "scope": ("scopes", [gmail.SCOPE, "https://www.googleapis.com/auth/gmail.readonly"]),
+            "scope": ("scopes", [gmail.SCOPE, "https://www.googleapis.com/auth/gmail.modify"]),
             "client": ("client_id", "other-client"),
             "secret": ("client_secret", "other-secret"),
             "uri": ("token_uri", "https://example.test/token"),

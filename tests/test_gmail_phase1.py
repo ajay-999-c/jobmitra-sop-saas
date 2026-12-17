@@ -156,7 +156,7 @@ def test_permissions_scope_and_refresh(settings):
     assert json.loads(settings.gmail_token_file.read_text())["token"] == "synthetic-refreshed"
     assert settings.gmail_token_file.stat().st_mode & 0o777 == 0o600
     assert not list(settings.gmail_token_file.parent.glob(".gmail-refresh-*"))
-    token["scopes"].append("https://www.googleapis.com/auth/gmail.readonly")
+    token["scopes"].append("https://www.googleapis.com/auth/gmail.modify")
     settings.gmail_token_file.write_text(json.dumps(token))
     assert gmail.connection_status(settings)["status"] == "Reconnect Required"
 

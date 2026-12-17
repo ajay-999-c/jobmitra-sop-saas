@@ -27,29 +27,18 @@ def service(request):
     state = request.app.state
     with initializing:
         if not getattr(state, "inbox_sync", None):
+            from jobmitra.modules.email_studio import gmail_service
+
             from .inbound.sync import Sync
 
             cfg = state.settings
-            folder = cfg.gmail_inbox_secrets
-            if not folder or not folder.is_dir():
-                raise AtsError(
-                    "Inbound Gmail is not configured. Saved messages are available.", 503
-                )
-            token = folder / "token.json"
-            if any(
-                path
-                and path.resolve() in {token.resolve(), (folder / "credentials.json").resolve()}
-                for path in (cfg.gmail_token_file, cfg.gmail_credentials_file)
-            ):
-                raise AtsError("Use separate inbound and outgoing tokens.", 503)
-            settings = Settings(
-                folder / "credentials.json",
-                token,
-                cfg.candidate_intake_root,
-                expected=cfg.gmail_inbox_expected.lower(),
-                max_mb=cfg.gmail_inbox_max_mb,
-            )
-            state.inbox_sync = Sync(settings)
+            if not cfg.gmail_enabled or not cfg.gmail_token_file or not cfg.gmail_credentials_file:
+                raise AtsError("Gmail sync is not configured. Saved messages are available.", 503)
+            try:
+                gmail_service.validate_configuration(cfg)
+            except gmail_service.GmailError as exc:
+                raise AtsError(exc.reason, 503) from None
+            state.inbox_sync = Sync(Settings(cfg))
         return state.inbox_sync
 
 

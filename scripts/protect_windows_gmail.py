@@ -57,7 +57,7 @@ def run(settings, *, client_source=None, token_source=None, refresh_check=False)
         "encryption": "DPAPI CurrentUser" if mode == "dpapi" else "None (private NTFS JSON)",
         "storage_mode": mode,
         "private_ntfs_validation": "PASS",
-        "send_scope_only": True,
+        "send_scope_only": token_value["scopes"] == [gmail.SCOPE],
         "token_refresh_checked": refresh_check,
         "email_attempted": False,
     }

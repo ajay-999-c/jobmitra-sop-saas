@@ -963,9 +963,17 @@ def test_pg_receipt_recovery_across_storage_failure(restored, monkeypatch):
     engine, cfg = restored
     root = cfg.candidate_intake_root
     folder = root.parent / "private" / "gmail_inbox"
-    settings = Settings(folder / "credentials.json", folder / "token.json", root)
     fake = Fake()
     fake.mailbox = uuid4().hex + "@example.test"
+    settings = Settings(
+        cfg.model_copy(
+            update=dict(
+                gmail_sender=fake.mailbox,
+                gmail_credentials_file=folder / "credentials.json",
+                gmail_token_file=folder / "token.json",
+            )
+        )
+    )
     atomic(settings.binding, {"mailbox": fake.mailbox})
     fake.items = {"g": msg("g", END - 100)}
     fake.items["g"]["payload"]["headers"] = [

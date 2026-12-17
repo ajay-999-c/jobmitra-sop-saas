@@ -1,5 +1,7 @@
 # Windows Gmail enrollment without full-drive encryption
 
+> For `jobs@jobmitra.com` on `feature/gmail-inbox`, follow [shared Gmail activation](gmail-inbox/oauth.md). It supersedes the historical account and send-only instructions below.
+
 For the current `hr@jobmitra.com` account and `JobmitraV12Performance` service,
 follow [HR Gmail activation](gmail-windows-hr.md), including the explicitly selected
 `plaintext_json` option that uses existing protected JSON files without enrollment.

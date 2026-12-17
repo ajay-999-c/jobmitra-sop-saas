@@ -29,7 +29,7 @@ from jobmitra.modules.ats_v2.proposal_windows import (
     path_parts,
 )
 
-from .gmail_service import GmailError
+from .gmail_oauth import GmailError
 
 LIMIT = 256 * 1024
 FORMAT = "jobmitra-gmail-dpapi-current-user-v1"

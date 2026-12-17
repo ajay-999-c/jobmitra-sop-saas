@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import atomic, checked
+from .config import Problem, atomic, checked
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS gmail_sync_state(
@@ -65,6 +65,17 @@ def initialize(settings):
     with connect(settings) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        if not settings.account():
+            for table in (
+                "gmail_messages",
+                "gmail_sync_runs",
+                "gmail_sync_state",
+                "gmail_sync_failures",
+            ):
+                if db.execute(
+                    f"SELECT 1 FROM {table} WHERE mailbox != ? LIMIT 1", (settings.expected,)
+                ).fetchone():
+                    raise Problem("Restore the original Gmail mailbox binding before importing.")
 
 
 def insert(db, table, fields):
@@ -105,7 +116,7 @@ def runs(db, mailbox, limit, offset=0):
 
 def history(settings, page):
     with connect(settings) as db:
-        items = runs(db, settings.account(), 11, (page - 1) * 10)
+        items = runs(db, settings.account() or settings.expected, 11, (page - 1) * 10)
         return {"items": items[:10], "more": len(items) > 10}
 
 

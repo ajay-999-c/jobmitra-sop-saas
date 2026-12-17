@@ -11,9 +11,11 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
+from jobmitra.core.config import Settings as AppSettings
 from jobmitra.modules.ats_v2.intake.inbound import gmail, store, sync
 from jobmitra.modules.ats_v2.intake.inbound.config import Problem, Settings, atomic, read
-from jobmitra.modules.ats_v2.intake.inbound.gmail import SCOPE, TOKEN_URL, Gmail
+from jobmitra.modules.ats_v2.intake.inbound.gmail import Gmail
+from jobmitra.modules.email_studio import gmail_oauth as oauth
 
 H = 3600000
 
@@ -90,9 +92,21 @@ class Fake:
 def env(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     sec = root / "secrets" / "gmail_inbox"
-    settings = Settings(sec / "credentials.json", sec / "token.json", root / "runtime")
+    settings = Settings(
+        AppSettings(
+            _env_file=None,
+            db_host="unused",
+            db_password="",
+            db_name="unused",
+            db_user="unused",
+            gmail_credentials_file=sec / "credentials.json",
+            gmail_token_file=sec / "token.json",
+            gmail_sender=MAIL,
+            candidate_intake_root=root / "runtime",
+        )
+    )
     atomic(settings.binding, {"mailbox": MAIL})
-    atomic(settings.token, {"fake": True})
+    atomic(settings.oauth.gmail_token_file, {"fake": True})
     fake = Fake()
     clock = [END]
     monkeypatch.setattr(sync, "now", lambda: clock[0])
@@ -262,17 +276,17 @@ def test_mailbox_and_concurrency(env):
         with pytest.raises(Problem, match="already"):
             run(env, ok=False)
     with pytest.raises(Problem):
-        replace(s, token=s.token.parent.parent / "gmail" / "gmail_token.json")
+        replace(s, oauth=s.oauth.model_copy(update={"gmail_token_file": s.data / "token.json"}))
 
 
 def test_unsafe_links(env):
     s, _, _ = env
     path = s.data / "link"
-    path.symlink_to(s.token)
+    path.symlink_to(s.oauth.gmail_token_file)
     with pytest.raises(Problem):
         atomic(path, b"bad")
     path.unlink()
-    os.link(s.token, path)
+    os.link(s.oauth.gmail_token_file, path)
     with pytest.raises(Problem):
         read(path)
     with pytest.raises(Problem):
@@ -299,15 +313,15 @@ def test_refresh_atomic(env, monkeypatch):
     client = {
         "client_id": "fake",
         "client_secret": "fake",
-        "token_uri": TOKEN_URL,
+        "token_uri": oauth.TOKEN_URI,
         "auth_uri": "https://accounts.google.com/o/oauth2/auth",
     }
-    atomic(s.credentials, {"installed": client})
+    atomic(s.oauth.gmail_credentials_file, {"installed": client})
     atomic(
-        s.token,
+        s.oauth.gmail_token_file,
         dict(
             client,
-            scopes=[SCOPE],
+            scopes=list(oauth.SCOPES),
             token="old",
             refresh_token="offline",
             expiry="2000-01-01T00:00:00Z",
@@ -316,14 +330,16 @@ def test_refresh_atomic(env, monkeypatch):
 
     def refresh(self, request):
         self.token = "new"
+        self.expiry = None
 
     monkeypatch.setattr(Credentials, "refresh", refresh)
+    monkeypatch.setattr(oauth, "profile_email", lambda token: MAIL)
     api = Gmail(s)
-    api.call(MagicMock())
-    assert json.loads(read(s.token, secret=True))["token"] == "new"
-    assert not list(s.token.parent.glob(".writing-*"))
+    assert api.profile() == MAIL
+    assert json.loads(read(s.oauth.gmail_token_file, secret=True))["token"] == "new"
+    assert not list(s.oauth.gmail_token_file.parent.glob(".gmail-refresh-*"))
     if os.name != "nt":
-        assert s.token.stat().st_mode & 0o777 == 0o600
+        assert s.oauth.gmail_token_file.stat().st_mode & 0o777 == 0o600
 
 
 def test_backoff(monkeypatch):
@@ -361,9 +377,8 @@ def test_verify_is_limited(env):
 
 def test_invalid_grant_and_scope(env, monkeypatch):
     s, _, _ = env
-    bad = MagicMock(scopes=["send"], refresh_token="private")
-    with pytest.raises(Problem):
-        gmail.validate(bad)
+    with pytest.raises(oauth.GmailError):
+        oauth.validate_oauth_pair({}, {"scopes": ["send"]}, shared=True)
     with pytest.raises(Problem, match="revoked"):
         gmail.retry(MagicMock(side_effect=gmail.RefreshError("private")))
 

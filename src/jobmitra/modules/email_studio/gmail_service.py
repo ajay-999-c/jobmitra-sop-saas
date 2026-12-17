@@ -1,17 +1,12 @@
-"""Explicit Mac/Windows send-scope-only Gmail. Never log raw OAuth/API errors."""
+"""Explicit Mac/Windows Gmail sending. Never log raw OAuth/API errors."""
 
 import base64
-import contextlib
 import hashlib
 import http.client
 import json
-import os
 import re
 import ssl
-import stat
 import sys
-import tempfile
-import threading
 import zlib
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate
@@ -21,17 +16,37 @@ from urllib.parse import urlsplit
 
 from jobmitra.core.config import PROJECT_ENV_FILE
 
-SCOPE = "https://www.googleapis.com/auth/gmail.send"
-TOKEN_URI = "https://oauth2.googleapis.com/token"
-TIMEOUT = 15
-_lock = threading.RLock()
-_reconnect_tokens = set()
+from .gmail_oauth import (
+    SCOPE,
+    TIMEOUT,
+    TOKEN_URI,
+    GmailError,
+    _persist,
+    _reconnect_tokens,
+    credentials,
+    token_lock,
+    validate_oauth_pair,
+    verify_access,
+)
 
-
-class GmailError(Exception):
-    def __init__(self, reason, *, unknown=False, reconnect=False):
-        self.reason, self.unknown, self.reconnect = reason, unknown, reconnect
-        super().__init__(reason)
+__all__ = [
+    "SCOPE",
+    "TOKEN_URI",
+    "GmailError",
+    "_persist",
+    "credentials",
+    "token_lock",
+    "validate_oauth_pair",
+    "verify_access",
+    "connection_status",
+    "send",
+    "message",
+    "validate_configuration",
+    "address",
+    "fingerprint",
+    "sender_header",
+    "approved_logo",
+]
 
 
 def address(value):
@@ -57,8 +72,10 @@ def address(value):
 
 def sender_header(settings):
     name = getattr(settings, "gmail_sender_name", "Jobmitra")
-    if not isinstance(name, str) or len(name) > 200 or any(
-        ord(char) < 32 or ord(char) == 127 for char in name
+    if (
+        not isinstance(name, str)
+        or len(name) > 200
+        or any(ord(char) < 32 or ord(char) == 127 for char in name)
     ):
         raise GmailError(
             "Use a sender display name up to 200 characters without control characters."
@@ -102,159 +119,6 @@ def validate_configuration(settings):
             raise ValueError
     except ValueError:
         raise GmailError("Gmail test JD IDs must be positive canonical IDs.") from None
-
-
-def _private_file(path, *, storage="dpapi"):
-    if sys.platform == "win32":
-        from .gmail_windows import read
-
-        return read(path, storage=storage)
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or stat.S_IMODE(info.st_mode) != 0o600
-        or info.st_uid != os.geteuid()
-        or info.st_nlink != 1
-    ):
-        raise GmailError("Gmail OAuth files must be private owner-only regular files (600).")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "r", encoding="utf-8") as stream:
-        if os.fstat(stream.fileno()) != info:
-            raise GmailError("Gmail OAuth file changed during validation.")
-        return json.load(stream)
-
-
-def _paths(settings):
-    if sys.platform == "win32":
-        from .gmail_windows import paths
-
-        return paths(settings)
-    credentials, token = settings.gmail_credentials_file, settings.gmail_token_file
-    if not credentials or not token or not credentials.is_absolute() or not token.is_absolute():
-        raise GmailError("Configure absolute external Gmail credentials and token paths.")
-    if credentials == token or credentials.parent != token.parent:
-        raise GmailError("Use separate OAuth files in the same private Gmail directory.")
-    for path in (credentials, token):
-        if path.resolve().is_relative_to(PROJECT_ENV_FILE.parent.resolve()):
-            raise GmailError("Gmail OAuth files must be outside the repository.")
-        if any(p.is_symlink() for p in (path, *path.parents)):
-            raise GmailError("Gmail OAuth paths must not contain symbolic links.")
-    parent = token.parent.stat()
-    if stat.S_IMODE(parent.st_mode) != 0o700 or parent.st_uid != os.geteuid():
-        raise GmailError("The Gmail directory must be owned by this user with mode 700.")
-    return credentials, token
-
-
-@contextlib.contextmanager
-def token_lock(settings):
-    if sys.platform == "win32":
-        from .gmail_windows import token_lock as windows_lock
-
-        with _lock, windows_lock(settings) as files:
-            yield files
-        return
-    # flock protects independent Uvicorn workers as well as concurrent threads.
-    import fcntl
-
-    with _lock:
-        credentials, token = _paths(settings)
-        fd = os.open(str(token) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        try:
-            info = os.fstat(fd)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.geteuid()
-                or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_nlink != 1
-            ):
-                raise GmailError("Unsafe Gmail token lock file.")
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield credentials, token
-        finally:
-            os.close(fd)
-
-
-def _persist(path, credentials, *, storage="dpapi"):
-    if sys.platform == "win32":
-        from .gmail_windows import persist
-
-        persist(path, credentials.to_json(), storage=storage)
-        return
-    fd, name = tempfile.mkstemp(prefix=".gmail-refresh-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            stream.write(credentials.to_json())
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
-
-
-def validate_oauth_pair(client, token):
-    if (
-        not isinstance(client, dict)
-        or not isinstance(token, dict)
-        or set(token.get("scopes", [])) != {SCOPE}
-        or token.get("token_uri") != TOKEN_URI
-        or not client.get("client_id")
-        or not client.get("client_secret")
-        or token.get("client_id") != client.get("client_id")
-        or token.get("client_secret") != client.get("client_secret")
-        or not token.get("refresh_token")
-    ):
-        raise GmailError("Reconnect Gmail using only the gmail.send scope.", reconnect=True)
-
-
-def credentials(settings):
-    from google.auth.exceptions import RefreshError, TransportError
-    from google.oauth2.credentials import Credentials
-    from google_auth_httplib2 import Request
-    from httplib2 import Http
-
-    try:
-        with token_lock(settings) as (client_path, token_path):
-            storage = settings.gmail_windows_storage
-            document = _private_file(client_path, storage=storage)
-            if not isinstance(document, dict):
-                raise GmailError("Gmail OAuth client document is invalid.", reconnect=True)
-            client = document.get("installed", {})
-            token = _private_file(token_path, storage=storage)
-            validate_oauth_pair(client, token)
-            value = Credentials.from_authorized_user_info(token, scopes=[SCOPE])
-            if hashlib.sha256((value.token or "").encode()).hexdigest() in _reconnect_tokens:
-                raise GmailError(
-                    "Gmail rejected this authorization. Reconnect required.", reconnect=True
-                )
-            if not value.valid:
-                value.refresh(Request(http=Http(timeout=TIMEOUT)))
-                if value.granted_scopes and set(value.granted_scopes) != {SCOPE}:
-                    raise GmailError(
-                        "Reconnect Gmail with send-only authorization.", reconnect=True
-                    )
-                _persist(token_path, value, storage=storage)
-            return value
-    except GmailError:
-        raise
-    except RefreshError:
-        raise GmailError(
-            "Gmail authorization expired or was revoked. Reconnect required.", reconnect=True
-        ) from None
-    except TransportError:
-        raise GmailError("Gmail authorization service is temporarily unavailable.") from None
-    except (OSError, ValueError, KeyError, TypeError):
-        raise GmailError(
-            "Gmail OAuth files are missing, invalid or unsafe.", reconnect=True
-        ) from None
-    except Exception:
-        raise GmailError("Gmail authorization is unavailable; sending remains disabled.") from None
 
 
 def connection_status(settings):

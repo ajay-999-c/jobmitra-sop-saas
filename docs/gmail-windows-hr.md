@@ -1,5 +1,7 @@
 # HR Gmail activation — JobmitraV12Performance
 
+> For `jobs@jobmitra.com` on `feature/gmail-inbox`, follow [shared Gmail activation](gmail-inbox/oauth.md). It supersedes the historical account and send-only instructions below.
+
 No database migration, new OAuth grant, test email or NSSM setting change is required.
 Use the latest `feature/performance-optimization` code for the explicit plaintext
 mode below. Existing DPAPI deployments keep their default behavior. Native Windows

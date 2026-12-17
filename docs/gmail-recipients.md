@@ -1,5 +1,7 @@
 # Reviewed Gmail recipients and selected-JD context
 
+> For `jobs@jobmitra.com` on `feature/gmail-inbox`, follow [shared Gmail activation](gmail-inbox/oauth.md). It supersedes the historical account and send-only instructions below.
+
 The integrated candidate Email Studio supports up to 50 draft recipients in one
 Gmail MIME message and one `users.messages.send` call. The existing `gmail.send`
 scope, Mac loopback profile and Windows Office LAN authorization are unchanged.

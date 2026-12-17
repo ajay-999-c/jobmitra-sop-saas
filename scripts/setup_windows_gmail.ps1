@@ -272,13 +272,12 @@ try:
     with gmail.token_lock(s) as (client_path,token_path):
         saved=vault.read(token_path)
         gmail.validate_oauth_pair(vault.read(client_path)['installed'],saved)
-        value=Credentials.from_authorized_user_info(saved,scopes=[gmail.SCOPE])
+        value=Credentials.from_authorized_user_info(saved,scopes=saved['scopes'])
         value.refresh(Request(http=Http(timeout=gmail.TIMEOUT))) # Token endpoint only; never Gmail send.
         # Preserve any newly issued refresh token in encrypted form before persistence.
         recovery=Path(p['client']).parent/('gmail-refresh-recovery-'+uuid.uuid4().hex+'.json')
         vault.publish(recovery,json.loads(value.to_json()))
-        if value.granted_scopes:require(set(value.granted_scopes)=={gmail.SCOPE})
-        require(value.valid)
+        gmail.verify_access(s,value,saved['scopes'])
         gmail._persist(token_path,value)
         require(vault.read(token_path)['token']==value.token)
         vault.store.remove(recovery.parent,recovery.name); recovery=None

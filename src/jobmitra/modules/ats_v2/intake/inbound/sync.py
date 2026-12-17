@@ -2,8 +2,10 @@ import sqlite3
 import time
 from threading import Event, Lock, Thread
 
+from jobmitra.modules.email_studio import gmail_oauth
+
 from . import store
-from .config import Problem
+from .config import Problem, atomic
 from .gmail import REAUTH, Gmail, Unavailable
 from .mime import extract
 from .ranges import DAY, RANGED, REGULAR, batches, bounds
@@ -55,7 +57,7 @@ class Sync:
                 recover(db)
 
     def plan(self, kind, fields, started):
-        mailbox = self.settings.account()
+        mailbox = self.settings.account() or self.settings.expected
         with store.connect(self.settings) as db:
             last = checkpoint(db, mailbox)
             if kind == "rerun":
@@ -130,6 +132,8 @@ class Sync:
                     self.settings.verify(actual)
                     if actual != mailbox:
                         raise Problem(REAUTH)
+                    if not self.settings.account():
+                        atomic(self.settings.binding, {"mailbox": actual})
                     if kind == "retry":
                         self.retry_items(db, gmail, mailbox, run)
                     elif kind == "verify":
@@ -273,7 +277,7 @@ class Sync:
                 raise
 
     def status(self):
-        mailbox = self.settings.account()
+        mailbox = self.settings.account() or self.settings.expected
         if not self.lock.locked():
             try:
                 with self.settings.exclusive(), store.connect(self.settings) as owner:
@@ -300,10 +304,13 @@ class Sync:
             mismatch = bool(
                 mailbox and self.settings.expected and mailbox != self.settings.expected
             )
+            ready = not mismatch and gmail_oauth.inbox_configured(self.settings.oauth)
             return dict(
                 mailbox=mailbox,
-                authorized=bool(mailbox and self.settings.token.exists() and not mismatch),
-                error="Wrong mailbox. Check the expected address." if mismatch else self.error,
+                authorized=ready,
+                error="Wrong mailbox. Check JOBMITRA_GMAIL_SENDER."
+                if mismatch
+                else self.error or (None if ready else REAUTH),
                 busy=self.lock.locked() or bool(run and run["status"] == "running"),
                 last=last,
                 progress=self.progress,

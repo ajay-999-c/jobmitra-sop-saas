@@ -1,5 +1,7 @@
 # Gmail — Mac development modes
 
+> For `jobs@jobmitra.com` on `feature/gmail-inbox`, follow [shared Gmail activation](gmail-inbox/oauth.md). It supersedes the historical account and send-only instructions below.
+
 The current integrated composer also supports [reviewed multiple recipients](gmail-recipients.md).
 That workflow supersedes the historical single-address/read-only composer behavior
 described below; legacy single-recipient API claims remain compatible.
