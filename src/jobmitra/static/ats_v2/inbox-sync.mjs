@@ -1,9 +1,8 @@
 const $=id=>document.getElementById(id);
 const modes={last24:'Regular',sync:'Regular',since:'Regular',custom:'Custom Date Range',retry:'Retry',verify:'Verification'};
 const totals=r=>[r.retrieved+' retrieved',r.added+' new',r.duplicates+' duplicates',r.downloaded+' attachments',r.failed+' failed',r.quarantined+' quarantined'].join(' · ');
-export function setupSync({api,date,notify,allow,refreshQueue}){
+export function setupSync({api,date,notify,refreshQueue}){
   let page=1,timer;
-  $('syncTools').hidden=!allow('sync');
   $('mode').onchange=()=>{$('custom').hidden=$('mode').value!=='custom'};
   const progress=(msg,error=false)=>{
     $('progress').hidden=!msg;$('progress').textContent=msg;$('progress').className=error?'bad':'';

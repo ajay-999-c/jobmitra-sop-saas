@@ -53,12 +53,10 @@ def service(request):
         return state.inbox_sync
 
 
-def run(request, user, *, selection=None, page=None):
+def run(request, *, actor=None, selection=None, page=None):
     from .inbound import store
 
     try:
-        if selection or page:
-            user.require("sync")
         importer = service(request)
         if page:
             return store.history(importer.settings, page)
@@ -76,7 +74,6 @@ def run(request, user, *, selection=None, page=None):
             limit = request.app.state.settings.resume_max_bytes
 
             def reconcile(stop):
-                # A sync-only operator triggers processing but never receives message data.
                 with processing:
                     box = Inbox(importer.settings.data)
                     failed = 0
@@ -92,13 +89,11 @@ def run(request, user, *, selection=None, page=None):
 
             importer.start(
                 selection.mode,
-                actor=user.name,
+                actor=actor,
                 reconcile=reconcile,
                 **selection.model_dump(exclude={"mode"}),
             )
             return {"started": True}
-        if "sync" not in user.rights:
-            return {k: status[k] for k in ("authorized", "busy", "last", "mailbox")}
         return status
     except Problem as exc:
         raise AtsError(str(exc), 409 if "already" in str(exc) else 422) from None

@@ -8,16 +8,11 @@
 <header>
 <a class="brand" href="/workspace-v12/jobs"><span>Job</span>mitra<span>.com</span><small>Your online job friend</small></a>
 <nav aria-label="Recruitment workspaces"><a href="/workspace-v12/jobs">JD Tracking</a><a href="/workspace-v12/candidates">Candidate Desk</a><a href="/workspace-v12/email">Email</a><a aria-current="page" href="/workspace-v12/gmail-inbox">Gmail Inbox</a><a href="/workspace-v12/companies">Companies</a><a href="/workspace-v12/employees">Employees</a></nav>
-<div class="reviewer"><span id="actor"></span>{% if preview %}<b class="warn">Local preview</b>{% endif %}<button id="lock" hidden>Lock inbox</button></div>
+{% if preview %}<div class="reviewer"><b class="warn">Local preview</b></div>{% endif %}
 </header>
 <main>
 <div id="notice" role="status" hidden></div>
-<section id="gate" class="box" hidden>
-<h1>Private Gmail Inbox</h1><p id="why"></p>
-<label id="workspaceKey">Workspace access key<input id="operator" type="password" autocomplete="off"></label>
-<label>Personal mailbox key<input id="key" type="password" autocomplete="off"></label>
-<button id="unlock" class="primary">Unlock inbox</button></section>
-<div id="app" hidden>
+<div id="app">
 <section class="bar tools">
 <div><div class="line"><h1>Gmail Inbox</h1><span id="connection" >Checking</span></div>
 <small><span id="account"></span> <span id="last"></span></small></div>
@@ -32,7 +27,7 @@
 <label>To Date<input type="date" id="to_date"></label><label>To Time<input type="time" id="to_time" value="23:59"></label><small>Asia/Kolkata · includes the end minute</small>
 </div>
 <div id="progress" role="status" hidden></div>
-<div id="queue" hidden>
+<div id="queue">
 <div class="work">
 <section class="pane mailbox" aria-label="Inbox">
 <div class="head">
@@ -60,7 +55,6 @@
 <div class="pair"><label>Classification<select id="category"></select></label><label>Source<select id="channel"></select></label></div>
 <label id="attachLabel">Resume to save<select id="attachment"></select></label>
 <div id="signals"></div>
-<label id="releaseLabel" class="line"><input type="checkbox" id="release">I reviewed the entire message and attachments for sharing with candidate reviewers</label>
 <button id="draft" class="link">Save draft</button>
 </details>
 <details id="identity" hidden><summary id="identityLabel"></summary><div id="comparison"></div></details>
@@ -94,7 +88,7 @@
 <label>Attachment<select name="attachment"><option value="">All files</option><option value="yes">With attachments</option><option value="no">Without attachments</option><option>pdf</option><option>doc</option><option>docx</option></select></label>
 </div></details>
 <div class="bar"><button type="reset">Clear</button><button class="primary">Apply filters</button></div>
-</form><button type="button" class="link" id="process" hidden>Process Pending Emails</button></dialog>
+</form><button type="button" class="link" id="process">Process Pending Emails</button></dialog>
 <dialog id="resumePanel"><div class="bar"><h2 id="filename">Resume</h2><button data-close>Close</button></div><pre id="previewText" role="status"></pre></dialog>
 <dialog id="historyPanel"><div class="bar"><h2>Sync History · IST</h2><button data-close>Close</button></div><div id="runs"></div>
 <div class="bar" id="historyPages"><button id="newer">Newer</button><button id="older">Older</button></div></dialog>

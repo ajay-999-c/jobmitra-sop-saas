@@ -1,78 +1,71 @@
-"""All inbound operations use V12 access plus a separate mailbox capability."""
+"""Use the existing V12 authorization boundary for every inbound operation."""
 
 import sqlite3
 from contextlib import contextmanager
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, SecretStr
 
 from jobmitra.core.workflow import same_origin
 
 from ..common import AtsError
 from ..database import begin_read
 from ..router import AtsRoute
+from ..unified_access import access
 from ..unified_router import Store, enabled
-from . import document, extraction, mail, permissions, queue, review
+from . import document, extraction, mail, queue, review
 from .source import Inbox
 
+
+def workspace_role(request: Request) -> str:
+    return access(request)
+
+
+def audit_actor(request: Request, role: str) -> str:
+    """Shared capabilities identify a role. Never trust a submitted reviewer name."""
+    from jobmitra.core.local_v12 import LOCAL_ACTOR
+    from jobmitra.core.office_lan import OFFICE_ACTOR
+    from jobmitra.core.remote_access import verified
+
+    if verified(request.scope):
+        email = request.state.remote_access_email
+        if email and len(email) <= 120:
+            return email
+    return {
+        "OFFICE_LAN": OFFICE_ACTOR,
+        "LOCAL_DEVELOPMENT": LOCAL_ACTOR,
+        "OPERATOR_TOKEN": "Shared ATS operator",
+        "SUPERVISOR_TOKEN": "Shared ATS supervisor",
+    }[role]
+
+
+Role = Annotated[str, Depends(workspace_role)]
 router = APIRouter(
     prefix="/api/v12/intake",
     route_class=AtsRoute,
-    dependencies=[Depends(enabled), Depends(same_origin)],
+    dependencies=[Depends(enabled), Depends(same_origin), Depends(workspace_role)],
 )
-
-
-class Login(BaseModel):
-    key: SecretStr
-
-
-@router.post("/unlock")
-def unlock(data: Login, request: Request, response: Response):
-    return permissions.unlock(request, response, data.key)
-
-
-@router.post("/lock")
-def lock(request: Request, response: Response):
-    with permissions.mutex:
-        getattr(request.app.state, "inbox_sessions", {}).pop(
-            request.cookies.get(permissions.COOKIE), None
-        )
-    response.delete_cookie(permissions.COOKIE, path="/api/v12/intake")
-    return {"locked": True}
-
-
-@router.get("/access")
-def capabilities(request: Request):
-    user = permissions.principal(request)
-    return dict(
-        name=user.name, rights=sorted(user.rights), preview=user.role == "LOCAL_DEVELOPMENT"
-    )
 
 
 @router.get("/sync")
 def status(request: Request):
-    return mail.run(request, permissions.principal(request))
+    return mail.run(request)
 
 
 @router.get("/history")
 def history(request: Request, page: int = Query(1, ge=1, le=1000000)):
-    return mail.run(request, permissions.principal(request), page=page)
+    return mail.run(request, page=page)
 
 
 @router.post("/sync")
-def sync(request: Request, data: mail.Selection):
-    return mail.run(request, permissions.principal(request), selection=data)
+def sync(request: Request, data: mail.Selection, role: Role):
+    return mail.run(request, actor=audit_actor(request, role), selection=data)
 
 
 def source(request: Request):
-    user = permissions.principal(request)
-    user.require("applications")
     try:
-        box = Inbox(request.app.state.settings.candidate_intake_root)
-        box.restricted = "mailbox" not in user.rights
-        box.user = user
-        return box
+        return Inbox(request.app.state.settings.candidate_intake_root)
     except (ValueError, KeyError, OSError):
         raise AtsError("Check the private inbox directory.", 503) from None
 
@@ -110,7 +103,6 @@ def directory(request: Request, engine: Store, page: int = Query(1, ge=1, le=100
 @router.post("/index")
 def headers(request: Request, engine: Store, after: int = Query(0, ge=0), repair: bool = False):
     box = source(request)
-    box.user.require("mailbox")
     with bounded():
         return queue.index(engine, box, after, repair=repair)
 
@@ -118,7 +110,6 @@ def headers(request: Request, engine: Store, after: int = Query(0, ge=0), repair
 @router.post("/process")
 def process(request: Request, engine: Store, retry: int | None = None, revision: int | None = None):
     box = source(request)
-    box.user.require("mailbox")
     with bounded():
         return queue.ingest(
             engine, box, request.app.state.settings.resume_max_bytes, retry, revision
@@ -156,7 +147,6 @@ def preview(request: Request, engine: Store, aid: int, fid: int):
 @router.get("/{aid}/download/{fid}")
 def download(request: Request, engine: Store, aid: int, fid: int):
     box = source(request)
-    box.user.require("download")
     with engine.connect() as conn:
         row = queue.get(conn, box, aid)
     file = review.selected(row["payload"], fid)
@@ -172,11 +162,11 @@ def download(request: Request, engine: Store, aid: int, fid: int):
 
 
 @router.post("/{aid}/decision")
-def decide(request: Request, engine: Store, aid: int, data: review.Decision):
+def decide(request: Request, engine: Store, aid: int, data: review.Decision, role: Role):
     box = source(request)
-    data = permissions.authorize_decision(box.user, data)
+    if data.action == "hold":
+        raise AtsError("Use Save draft to keep this application in the review queue.")
+    data = data.model_copy(update={"actor_name": audit_actor(request, role)})
     if not (key := request.headers.get("Idempotency-Key")):
         raise AtsError("Supply an idempotency key.")
-    return review.decide(
-        engine, box, request.app.state.settings, aid, data, box.user.role, UUID(key)
-    )
+    return review.decide(engine, box, request.app.state.settings, aid, data, role, UUID(key))

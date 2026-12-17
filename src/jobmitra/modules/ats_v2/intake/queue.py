@@ -33,11 +33,6 @@ def get(conn, box, aid, lock=False):
     )
     if not row:
         raise AtsError("Application not found.", 404)
-    if getattr(box, "restricted", False):
-        from .permissions import visible
-
-        if not visible(row):
-            raise AtsError("Application not found.", 404)
     return dict(row)
 
 
@@ -291,8 +286,6 @@ def browse(conn, box, filters):
         "added": "status='ADDED_TO_JD'",
     }
     clauses = ["mailbox_key=:key"]
-    if getattr(box, "restricted", False):
-        clauses.extend([candidate, "payload->>'released'='true'"])
     for name, column in {
         "name": "payload->'fields'->>'full_name'",
         "email": "concat(payload->'fields'->>'email',' ',payload->'header'->>'sender')",
@@ -341,8 +334,6 @@ def browse(conn, box, filters):
             WHERE concat(s->>'jd_code',' ',s->>'title',' ',s->>'company_name') ILIKE :jd)""")
         params["jd"] = "%" + jd + "%"
     if value := filters.get("body"):
-        if getattr(box, "restricted", False):
-            raise AtsError("Mailbox permission required.", 403)
         clauses.append("local_id=ANY(:local_ids)")
         params["local_ids"] = box.body_matches(value)
     if value := filters.get("attachment"):

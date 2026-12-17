@@ -190,7 +190,7 @@ def identities(item):
     return values
 
 
-def compare(conn, items, *, mailbox_key=None, history=True, details=False, restricted=False):
+def compare(conn, items, *, mailbox_key=None, history=True, details=False):
     """One bounded matching query per source for a batch of intake items."""
     keys = [identities(i) for i in items]
 
@@ -231,11 +231,9 @@ def compare(conn, items, *, mailbox_key=None, history=True, details=False, restr
                 text("""SELECT id,status,candidate_id,received,payload->'keys' AS identifiers
             FROM candidate_intake WHERE mailbox_key=:mailbox
             AND payload->'keys' ?| CAST(:keys AS text[])
-            AND status<>'NOT_A_CANDIDATE'
-            AND (:restricted=0 OR payload->>'released'='true')"""),
+            AND status<>'NOT_A_CANDIDATE'"""),
                 {
                     "mailbox": mailbox_key,
-                    "restricted": int(restricted),
                     "keys": list({k for d in keys for k in d}),
                 },
             )

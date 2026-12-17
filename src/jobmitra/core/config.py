@@ -74,8 +74,6 @@ class Settings(BaseSettings):
     office_timezone: str = "Asia/Kolkata"
     candidate_intake_root: Path | None = None
     gmail_inbox_secrets: Path | None = None
-    gmail_inbox_users: SecretStr | None = None
-    gmail_inbox_preview: bool = False
     gmail_inbox_expected: str = ""
     gmail_inbox_max_mb: int = 15
     gmail_enabled: bool = False

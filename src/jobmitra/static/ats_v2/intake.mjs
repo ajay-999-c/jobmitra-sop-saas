@@ -18,7 +18,7 @@ async function api(path='',payload,key=uuid()){
   if(payload)Object.assign(headers,{'Content-Type':'application/json','Idempotency-Key':key});
   const r=await fetch('/api/v12/intake'+path,{method:payload?'POST':'GET',headers,cache:'no-store',body:payload?JSON.stringify(payload):undefined});
   const data=await r.json();
-  if(r.status===403&&user&&['INBOX_LOCKED','OPERATOR_ACCESS_REQUIRED'].includes(data.code)){
+  if(r.status===403&&data.code==='OPERATOR_ACCESS_REQUIRED'){
     dirty=false;location.reload();
   }
   if(!r.ok){
@@ -38,9 +38,8 @@ const pendingStates=['PENDING_REVIEW','DUPLICATE_REVIEW','ON_HOLD'];
 const matchingFields=new Set([...primary,'alternative_email','alternative_phone','candidate_code','preferred_role',
   'preferred_cities','current_employer','qualification','expected_salary_inr','expected_salary_basis','expected_salary_period']);
 const rowVersions=new WeakMap();
-let page=1,list,record,baseline={},saving=false,requestNumber=0,matchNumber=0,changeTimer,user,dirty=false;
+let page=1,list,record,baseline={},saving=false,requestNumber=0,matchNumber=0,changeTimer,dirty=false;
 let tab='all',filters=new URLSearchParams(),selected=new Set(),queryTimer,checking=false,noticeTimer;
-const allow=right=>user.rights.includes(right);
 const notify=(s,error=false)=>{
   clearTimeout(noticeTimer);show('notice',s);$('notice').hidden=!s;$('notice').className=error?'bad':'good';
   noticeTimer=setTimeout(()=>$('notice').hidden=true,error?8500:4200);
@@ -163,7 +162,6 @@ async function openRow(id){
   $('prompt').hidden=true;$('review').hidden=false;
   $('category').value=item.category;$('channel').value=item.source;
   $('verified').checked=false;$('reason').value=draft?.resolution||'';
-  $('releaseLabel').hidden=!allow('mailbox');$('release').checked=!!item.released;
   const active=pendingStates.includes(r.status);
   $('stage').hidden=false;
   if(!active){
@@ -182,10 +180,9 @@ async function openRow(id){
   $('review').scrollTop=$('original').scrollTop=0;
 }
 async function refreshQueue(){
-  if(allow('applications')&&!dirty&&!saving&&!$('confirm').open)await browse(page,record?.id);
+  if(!dirty&&!saving&&!$('confirm').open)await browse(page,record?.id);
 }
 async function process(row){
-  if(!allow('mailbox'))return notify('Ask a mailbox reviewer to retry processing.',true);
   if(!leave())return;
   dirty=false;$('filterPanel').close();$('process').disabled=true;
   try{
@@ -241,7 +238,7 @@ function original(r){
     if(['RESUME','AMBIGUOUS'].includes(f.review)){
       if(!item.multiple||item.suggested_file===f.id)select.append(new Option(f.filename,f.id));
       const view=button('Preview',()=>preview(r,f));view.className='link';card.append(view);
-      if(allow('download')){const dl=button('Download',()=>download(r.id,f));dl.className='link';card.append(dl)}
+      const dl=button('Download',()=>download(r.id,f));dl.className='link';card.append(dl);
     }
     original.append(card);
   }
@@ -289,13 +286,11 @@ function renderFields(r){
 function layout(){
   const candidate=isCandidate($('category').value);
   $('editor').hidden=!candidate;$('other').hidden=candidate;
-  $('convert').hidden=$('draft').hidden=!allow('register');
-  $('decisions').hidden=!candidate||!allow('register');
+  $('decisions').hidden=!candidate;
   show('heading',candidate?'Candidate details':'Email category');
   if(!candidate){
     show('stage',state({category:$('category').value})[1]);$('stage').className='pill other';
   }else{identityBadge();jobs()}
-  if(!allow('register'))for(const field of $('editor').querySelectorAll('input:not(#search),select'))field.disabled=true;
 }
 function current(){return record?.comparison.matches.find(m=>m.id===record.chosen)}
 function identityBadge(){
@@ -360,11 +355,10 @@ function updateAction(){
   const invalid=[...selected].some(id=>restriction(record.jobs.find(j=>j.id===id)));
   const label=n>1?'Save & Add to '+n+' JDs':n?'Save & Add to JD':'Save Candidate';
   show('save',label);
-  $('save').disabled=saving||checking||invalid||(n>0&&!allow('assign'));
+  $('save').disabled=saving||checking||invalid;
   $('reject').disabled=saving;
   const resume=$('attachment').value?' · Resume selected':'';
   show('effect',checking?'Checking matches…':invalid?'Remove unavailable or ineligible JDs to save.':
-    n&&!allow('assign')?'JD assignment permission required.':
     (n?n+' selected · One profile':'No JD selected · Save to Candidate Desk only')+resume);
   $('effect').className=invalid?'bad':'';
   $('effect').title=resume?$('attachment').selectedOptions[0].textContent:'';
@@ -381,7 +375,7 @@ function jobs(){
     const j=byId.get(id),reason=restriction(j);
     const label=make('label',null,'opt line'),tick=make('input'),desc=make('span');
     tick.type='checkbox';tick.checked=selected.has(id);tick.value=id;
-    tick.disabled=!allow('register')||!!reason&&!tick.checked;
+    tick.disabled=!!reason&&!tick.checked;
     tick.onchange=()=>{
       if(tick.checked)selected.add(id);else selected.delete(id);
       updateAction();
@@ -404,7 +398,7 @@ function payload(action){
   const changes={};
   for(const k of list.fields)if($('f_'+k).value!==baseline[k])changes[k]=$('f_'+k).value;
   const person=current(),exclude=action==='non_candidate';
-  return {action,revision:record.revision,actor_name:user.name,release:allow('mailbox')?$('release').checked:undefined,
+  return {action,revision:record.revision,
     changes,category:$('category').value,source:$('channel').value,job_ids:exclude?[]:[...selected],
     candidate_id:person?.id,profile_revision:person?.revision,resolution:$('reason').value,
     attachment_id:exclude?null:Number($('attachment').value)||null,notice_verified:$('verified').checked,
@@ -492,7 +486,6 @@ $('review').oninput=e=>{
     if(matchingFields.has(id.slice(2)))scheduleCheck();
   }
   if(id==='attachment')updateAction();
-  if(id==='release'&&$('release').checked)notify('Sharing takes effect when you save the draft or application.');
 };
 $('category').onchange=()=>{
   if(!isCandidate($('category').value)){
@@ -533,30 +526,5 @@ $('query').oninput=()=>{clearTimeout(queryTimer);queryTimer=setTimeout(()=>{if(l
 $('prev').onclick=()=>{if(leave())browse(page-1).catch(fail)};
 $('next').onclick=()=>{if(leave())browse(page+1).catch(fail)};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-async function boot(){
-  try{user=await api('/access')}
-  catch(e){
-    $('gate').hidden=false;show('why',e.message);
-    $('workspaceKey').hidden=(await (await fetch('/api/v12/access')).json()).editing;return;
-  }
-  $('gate').hidden=true;$('app').hidden=false;
-  if(!user.preview)setTimeout(()=>{dirty=false;location.reload()},4*3600*1000);
-  $('lock').hidden=user.preview;show('actor',user.name);
-  $('queue').hidden=!allow('applications');
-  $('process').hidden=!allow('mailbox')||!allow('applications');
-  $('bodyFilter').hidden=!allow('mailbox');
-  setupSync({api,date,notify,allow,refreshQueue});
-  await refreshQueue();
-}
-$('unlock').onclick=async()=>{
-  try{
-    if(location.protocol!=='https:')throw Error('Personal mailbox access requires HTTPS.');
-    if(!$('workspaceKey').hidden){
-      const r=await fetch('/api/v12/access',{method:'POST',headers:{'Content-Type':'application/json','X-Jobmitra-UI':'1'},body:JSON.stringify({token:$('operator').value})});
-      if(!r.ok)throw Error('Workspace access denied.');
-    }
-    await api('/unlock',{key:$('key').value});notify('');await boot();
-  }catch(e){fail(e)}finally{$('key').value=$('operator').value=''}
-};
-$('lock').onclick=async()=>{if(leave()){dirty=false;await api('/lock',{});location.reload()}};
-boot().catch(fail);
+setupSync({api,date,notify,refreshQueue});
+refreshQueue().catch(fail);

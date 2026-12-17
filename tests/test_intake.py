@@ -586,29 +586,22 @@ def test_pg_authorization_filters_and_private_paths(restored, monkeypatch):
     with sqlite3.connect(inbox / "inbox.sqlite3") as db:
         db.execute("UPDATE gmail_messages SET mailbox=?", (mailbox,))
     api = "/api/v12/intake"
-    key, limited = uuid4().hex, uuid4().hex
-    cfg.gmail_inbox_users = SecretStr(
-        json.dumps(
-            {
-                "Reviewer": {
-                    "sha256": hashlib.sha256(key.encode()).hexdigest(),
-                    "permissions": ["applications", "mailbox", "register", "download"],
-                },
-                "Reader": {
-                    "sha256": hashlib.sha256(limited.encode()).hexdigest(),
-                    "permissions": ["applications"],
-                },
-            }
-        )
-    )
     with TestClient(create_app(cfg), base_url="https://testserver") as client:
         client.headers.update({"X-Jobmitra-UI": "1"})
-        assert client.get(api).status_code == 403
-        assert client.post(api + "/process").status_code == 403
+        assert client.get("/workspace-v12/gmail-inbox").status_code == 403
+        client.cookies.set("jm_inbound_session", "obsolete")
+        for path in ("", "/sync", "/history", "/1", "/1/preview/1", "/1/download/1"):
+            assert client.get(api + path).status_code == 403
+        for path in ("/sync", "/index", "/process", "/1/check", "/1/decision"):
+            assert client.post(api + path, json={}).status_code == 403
         assert client.post("/api/v12/access", json={"token": token}).status_code == 200
-        assert client.get(api).status_code == 403
-        assert client.post(api + "/unlock", json={"key": key}).status_code == 200
-        assert client.post(api + "/sync", json={}).status_code == 403
+        html = client.get("/workspace-v12/gmail-inbox")
+        assert html.status_code == 200 and html.headers["cache-control"] == "no-store"
+        assert "Private Gmail Inbox" not in html.text and "password" not in html.text
+        assert "Lock inbox" not in html.text and "Sync Now" in html.text
+        assert client.get(api).status_code == 200
+        for path in ("/unlock", "/lock"):
+            assert client.post(api + path, json={}).status_code in {404, 405}
         assert client.post(api + "/index").status_code == 200
         assert client.get(api).json()["summary"]["waiting"] == 1
         assert (
@@ -637,20 +630,6 @@ def test_pg_authorization_filters_and_private_paths(restored, monkeypatch):
         assert token not in detail.text
         assert client.get(f"{api}/{aid}/preview/1").json()["status"] == "RESUME"
         assert client.get(f"{api}/{aid}/download/1").status_code == 200
-        assert client.post(api + "/unlock", json={"key": limited}).status_code == 200
-        assert client.get(api).json()["total"] == 0
-        assert client.get(f"{api}/{aid}").status_code == 404
-        assert client.get(f"{api}/{aid}/download/1").status_code == 403
-        assert client.post(api + "/process").status_code == 403
-        assert client.post(api + "/unlock", json={"key": key}).status_code == 200
-        assert (
-            client.post(
-                f"{api}/{aid}/decision",
-                json=decision(detail.json(), "add").model_dump(),
-                headers={"Idempotency-Key": str(uuid4())},
-            ).status_code
-            == 403
-        )
         assert (
             client.post(
                 f"{api}/{aid}/decision", json=decision(detail.json()).model_dump()
@@ -660,24 +639,61 @@ def test_pg_authorization_filters_and_private_paths(restored, monkeypatch):
 
         response = client.post(
             f"{api}/{aid}/decision",
-            json=decision(detail.json(), "draft", release=True, actor_name="Spoofed").model_dump(),
+            json=decision(detail.json(), "draft", actor_name="Spoofed").model_dump(),
             headers={"Idempotency-Key": str(uuid4())},
         )
         assert response.status_code == 200
-        assert client.post(api + "/unlock", json={"key": limited}).status_code == 200
         shared = client.get(f"{api}/{aid}").json()
-        assert shared["history"][0]["actor"] == "Reviewer"
+        assert shared["history"][0]["actor"] == "Shared ATS operator"
         assert client.get(api).json()["summary"]["applications"] == 1
+        assert client.delete("/api/v12/access").status_code == 200
+        assert client.get(api).status_code == 403
+        assert client.get(f"{api}/{aid}/download/1").status_code == 403
+
+
+def test_pg_office_inbox_uses_direct_ats_access(restored):
+    from fastapi.testclient import TestClient
+
+    from jobmitra.core.office_lan import OFFICE_ACTOR
+    from jobmitra.main import create_app
+
+    _, cfg = restored
+    cfg.office_lan_enabled = True
+    cfg.office_lan_cidrs = "192.168.1.0/24"
+    box = fixture(cfg.candidate_intake_root, [message(sender=uuid4().hex + "@example.test")])
+    mailbox = uuid4().hex + "@example.test"
+    (box.root / "mailbox.json").write_text(json.dumps({"mailbox": mailbox}))
+    with sqlite3.connect(box.root / "inbox.sqlite3") as db:
+        db.execute("UPDATE gmail_messages SET mailbox=?", (mailbox,))
+    api = "/api/v12/intake"
+    page = "/workspace-v12/gmail-inbox"
+    base = "http://192.168.1.51:8000"
+    headers = {"Origin": base, "X-Jobmitra-UI": "1"}
+    with TestClient(create_app(cfg), base_url=base, client=("192.168.1.25", 50000)) as client:
+        client.headers.update(headers)
+        assert client.get(page).status_code == 200
+        assert client.post(api + "/process").json()["processed"] == 1
+        aid = client.get(api).json()["items"][0]["id"]
+        detail = client.get(f"{api}/{aid}").json()
+        result = client.post(
+            f"{api}/{aid}/decision",
+            json=decision(detail, "draft", actor_name="Untrusted").model_dump(),
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert result.status_code == 200
+        assert client.get(f"{api}/{aid}").json()["history"][0]["actor"] == OFFICE_ACTOR
+        assert not client.cookies
+        for forged in ({"Host": "evil.example"}, {"X-Forwarded-For": "192.168.1.25"}):
+            assert client.get(page, headers=forged).status_code == 403
+            assert client.get(api, headers=forged).status_code == 403
         assert (
-            client.post(
-                f"{api}/{aid}/decision",
-                json=decision(shared).model_dump(),
-                headers={"Idempotency-Key": str(uuid4())},
-            ).status_code
+            client.post(api + "/process", headers={"Origin": "http://evil.example"}).status_code
             == 403
         )
-        assert client.post(api + "/lock").status_code == 200
-        assert client.get(api).status_code == 403
+    with TestClient(create_app(cfg), base_url=base, client=("10.0.0.4", 50000)) as outside:
+        assert outside.get(page).status_code == 403
+        assert outside.get(api, headers=headers).status_code == 403
+        assert outside.post(api + "/process", headers=headers).status_code == 403
 
 
 def test_document_statuses_and_boundary(tmp_path):
@@ -811,26 +827,15 @@ def test_pg_delivery_unavailable(restored):
     from jobmitra.main import create_app
 
     _, cfg = restored
-    key = uuid4().hex
     cfg.unified_v12_operator_token = SecretStr(uuid4().hex)
-    cfg.gmail_inbox_users = SecretStr(
-        json.dumps(
-            {
-                "Sync user": {
-                    "sha256": hashlib.sha256(key.encode()).hexdigest(),
-                    "permissions": ["sync"],
-                }
-            }
-        )
-    )
+    fixture(cfg.candidate_intake_root, [])
     with TestClient(create_app(cfg), base_url="https://testserver") as client:
         client.headers.update({"X-Jobmitra-UI": "1"})
         client.post(
             "/api/v12/access", json={"token": cfg.unified_v12_operator_token.get_secret_value()}
         )
-        assert client.post("/api/v12/intake/unlock", json={"key": key}).status_code == 200
         assert client.post("/api/v12/intake/sync", json={"mode": "custom"}).status_code == 503
-        assert client.get("/api/v12/intake").status_code == 403
+        assert client.get("/api/v12/intake").status_code == 200
         for area in ["candidates", "email", "jobs", "gmail-inbox"]:
             response = client.get("/workspace-v12/" + area)
             assert response.status_code == 200

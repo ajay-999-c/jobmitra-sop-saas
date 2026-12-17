@@ -53,14 +53,13 @@ def workspace(
     if section == "gmail-inbox":
         if not inbox:
             raise AtsError("Gmail Inbox is disabled.", 404)
+        role = access(request)
         return templates.TemplateResponse(
             request=request,
             name="v12/intake.html",
-            context={
-                "preview": settings.gmail_inbox_preview
-                and settings.unified_v12_local_direct_editing
-            },
+            context={"preview": role == "LOCAL_DEVELOPMENT"},
             headers={
+                "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; img-src 'none'; "
                 "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
             },

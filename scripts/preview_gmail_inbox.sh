@@ -28,5 +28,5 @@ exec env -i HOME="$HOME" PATH="$PATH" PYTHONPATH="$APP/src" PYTHONDONTWRITEBYTEC
  JOBMITRA_V12_POSTGRES_SCHEMA=jobmitra_v12_dev_20261123_integration \
  JOBMITRA_ATS_V2_RESUME_STORAGE_ROOT="$APP/runtime/inbox-resumes" \
  JOBMITRA_CANDIDATE_INTAKE_ROOT="$MAIL/runtime/gmail_inbox" \
- JOBMITRA_GMAIL_INBOX_PREVIEW=true JOBMITRA_GMAIL_INBOX_SECRETS="$MAIL/secrets/gmail_inbox" \
+ JOBMITRA_GMAIL_INBOX_SECRETS="$MAIL/secrets/gmail_inbox" \
  "$PY" -m uvicorn jobmitra.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers

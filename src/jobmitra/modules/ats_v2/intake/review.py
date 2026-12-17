@@ -31,9 +31,8 @@ class Decision(profiles.Strict):
         "next",
     ]
     revision: int = Field(ge=1)
-    actor_name: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    actor_name: str = Field(default="ATS reviewer", min_length=1, max_length=120, pattern=r"\S")
     confirmed: bool = False
-    release: bool | None = None
     candidate_id: int | None = None
     job_id: int | None = None
     job_ids: list[int] = Field(default_factory=list, max_length=100)
@@ -101,7 +100,6 @@ def details(conn, box, aid, changes=None):
         [dict(item, id=aid, candidate_id=row["candidate_id"])],
         mailbox_key=box.key,
         details=True,
-        restricted=getattr(box, "restricted", False),
     )[0]
     snapshots = profiles.comparison_profiles(conn, [m["id"] for m in result["matches"]])
     versions = {}
@@ -354,10 +352,6 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 item.update(box.metadata(row["gmail_id"]))
             original_keys = set(item["keys"])
             correct(item, d)
-            if d.release is not None:
-                item["released"] = d.release
-            if d.category not in extraction.CATEGORIES[:4] or d.action == "non_candidate":
-                item["released"] = False
             comparison = matching.compare(
                 conn, [dict(item, id=aid, candidate_id=row["candidate_id"])], mailbox_key=box.key
             )[0]
@@ -413,7 +407,6 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 received=row["received"],
                 applied_role=item["fields"].get("applied_role"),
                 original_source=item["original"]["source"],
-                released=item.get("released", False),
                 job_id=jid,
                 changes=d.changes,
                 category=d.category,
