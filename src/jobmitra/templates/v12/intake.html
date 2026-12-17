@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candidate Intake · Jobmitra</title>
+<link rel="icon" href="/static/stage2/favicon.svg">
+<link rel="stylesheet" href="/static/ats-v2/intake.css">
+<script type="module" src="/static/ats-v2/intake.mjs"></script></head>
+<body>
+<header><a class="brand" href="/workspace-v12/jobs"><span>Job</span>mitra<span>.com</span></a>
+<nav><a href="/workspace-v12/jobs">JD Tracking</a><a aria-current="page" href="/workspace-v12/candidates">Candidate Desk</a><a href="/workspace-v12/companies">Companies</a><a href="/workspace-v12/email">Email</a><a href="/workspace-v12/employees">Employees</a></nav>
+<label class="reviewer">Reviewer <input id="actor" maxlength="120" placeholder="Your name" autocomplete="off"></label></header>
+<main>
+<div class="bar"><div><a href="/workspace-v12/candidates">Candidate Desk</a> / Candidate Intake</div><small>All times in IST</small></div>
+<div id="notice" role="status" hidden></div>
+<section id="queue">
+<div class="bar title"><h1>Candidate Intake</h1><button id="process" class="primary">Process new emails</button></div>
+<div id="summary"></div>
+<section class="box">
+<form id="filters">
+<label>Received from<input type="date" name="from_date"></label><label>Received to<input type="date" name="to_date"></label>
+<label>Source<select name="source" id="source"></select></label><label>Applied role<input name="role" placeholder="Any role"></label>
+<label>Location<input name="location" placeholder="Any city"></label>
+<label>Review status<select name="status" id="status"></select></label>
+<label>Experience (years)<span class="line"><input name="min_years" type="number" min="0" step="any" placeholder="Min" aria-label="Minimum experience"><input name="max_years" type="number" min="0" step="any" placeholder="Max" aria-label="Maximum experience"></span></label>
+<label>Resume<select name="resume"><option value="">Any</option><option value="yes">Available</option><option value="no">Unavailable</option></select></label>
+<label>Identity<select name="duplicate" id="dup"></select></label>
+<label>Suggested JD<input name="jd" placeholder="Role or code"></label>
+<label>Assigned reviewer<input name="reviewer" placeholder="Any reviewer"></label>
+<div class="line"><button type="reset">Clear</button><button class="apply">Apply filters</button></div></form>
+<div class="scroll"><table><thead><tr><th>Candidate</th><th>Applied role</th><th>Exp.</th><th>Location</th><th>Source</th><th>Received</th><th>Resume</th><th>Identity</th><th>Best JD</th><th>Score</th><th>Action</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden>No matching applications. Clear filters or process new local emails.</p>
+<div class="bar pager"><button id="prev">Previous</button><span id="pages"></span><button id="next">Next</button></div>
+</section></section>
+<section id="review" hidden>
+<div class="bar title"><div class="line"><button id="back">‹ Queue</button><h1 id="name"></h1></div><div class="line"><span id="stage"></span><button data-action="draft">Save draft</button></div></div>
+<div class="work">
+<section class="box pane"><h2>Source email</h2><div id="original"></div><h3>Attachments</h3><div id="files"></div>
+<details><summary>Decision history</summary><div id="log"></div></details></section>
+<section class="box pane">
+<div class="bar"><h2>Candidate details</h2><button id="check">Recheck matches</button></div>
+<div class="pair"><label>Classification<select id="category"></select></label><label>Source<select id="channel"></select></label></div>
+<small id="signals"></small><h3 id="identity"></h3><div id="comparison"></div>
+<label>Resolution note<input id="reason" maxlength="1000" placeholder="Explain conflicts or possible duplicates"></label>
+<h3>Reviewed values</h3><small>Check only the fields to update on an existing profile. Other edits stay in intake.</small>
+<div id="fields" class="pair"></div>
+<label class="line"><input type="checkbox" id="verified"> I verified the notice period in days</label>
+<div class="line wrap"><button data-action="link">Link Existing Candidate</button><button data-action="update">Update Existing Candidate</button></div>
+</section>
+<section class="box pane"><h2>Active JDs</h2><small>Scores guide review. Eligibility and approval still apply.</small>
+<h3>Suggested matches</h3><div id="suggestions"></div>
+<h3>Select another JD</h3><label>Search all active JDs<input id="search" type="search" placeholder="Company, title or JD code"></label>
+<select aria-label="Active JD" id="manual"></select><div id="evaluation"></div></section>
+</div>
+<div id="decisions" class="line wrap box"><button data-action="non_candidate">Not a Candidate</button>
+<button data-action="hold">Hold</button><button data-action="reject">Reject for This JD</button>
+<button data-action="talent">Save to Talent Pool</button><button data-action="next">Save &amp; Next</button>
+<button data-action="add" class="primary">Save &amp; Add to JD</button></div>
+</section>
+</main>
+<dialog id="preview"><div class="bar"><h2>Resume text</h2><button id="close">Close</button></div><pre id="previewText"></pre></dialog>
+<dialog id="confirm"><h2>Confirm decision</h2><p id="question"></p><div class="line"><button id="cancel">Cancel</button><button class="primary" id="approve">Confirm</button></div></dialog>
+</body></html>

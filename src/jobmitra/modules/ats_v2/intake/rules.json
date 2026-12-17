@@ -1,0 +1,12 @@
+{
+  "domains":{"Foundit":["foundit.in","foundit.com","monsterindia.com"],"Naukri":["naukri.com","naukri.in"],"Indeed":["indeed.com","indeedmail.com"],"LinkedIn":["linkedin.com"],"Apna":["apna.co"],"Other":["shine.com","timesjobs.com"]},
+  "blocked":["support","mailer","notification","no-reply","noreply","do-not-reply","helpdesk","recruiter","admin","jobs","hr","careers","team","info"],
+  "application":"\\b(application for|apply(?:ing)? for|applied (?:to|for)|has applied|new application|interested in|please find (?:my|attached)|my (?:cv|resume))\\b",
+  "update":"\\b(updated|latest|revised|new) (?:copy of (?:my )?)?(?:resume|cv)\\b",
+  "promotion":"\\b(unsubscribe|special offer|newsletter|job alerts?|marketing campaign)\\b",
+  "company":"\\b(job description|hiring requirements?|profiles? .{0,30}for job title|hiring team|vendor proposal|send (?:us )?profiles)\\b",
+  "followup":"\\b(follow[ -]?up|status of my|my interview|application status|joining date)\\b",
+  "roles":{"accountant":["accounts executive"],"hr recruiter":["recruitment executive"],"business development executive":["bde"],"sales executive":["sales officer"]},
+  "skills":{"ms excel":["microsoft excel","excel"],"javascript":["js"],"human resources":["hr"],"tally":["tally erp","tally prime"],"gst":[],"sql":[],"python":[],"recruitment":[],"payroll":[],"sales":[],"accounting":[],"communication":[],"sourcing":[],"bank reconciliation":[],"ms office":["microsoft office"]},
+  "weights":{"role":30,"skills":30,"experience":15,"location":10,"salary":10,"qualification":5}
+}

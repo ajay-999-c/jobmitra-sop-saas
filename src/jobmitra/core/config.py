@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     unified_v12_operator_token: SecretStr | None = None
     unified_v12_supervisor_token: SecretStr | None = None
     office_timezone: str = "Asia/Kolkata"
+    candidate_intake_root: Path | None = None
     gmail_enabled: bool = False
     # Gmail-only validation is nonfatal to recruitment startup.
     gmail_deployment: str = "mac_loopback"

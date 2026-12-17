@@ -226,6 +226,34 @@ def _reviewed_extra(candidate, profile_json, registration_json, evidence):
     return extra
 
 
+def _revision(row, version_id):
+    return hashlib.sha256(
+        json.dumps([row, version_id], sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def comparison_profiles(conn, ids):
+    """Use the same optimistic revision as single-profile review, without loading history."""
+    if not ids:
+        return {}
+    rows = conn.execute(
+        text(
+            "SELECT c.*, (SELECT max(v.id) FROM candidate_profile_versions v "
+            "WHERE v.candidate_id=c.id) AS latest_version FROM candidates c WHERE c.id=ANY(:ids)"
+        ),
+        {"ids": ids},
+    ).mappings()
+    result = {}
+    for record in rows:
+        row = dict(record)
+        version_id = row.pop("latest_version")
+        result[row["id"]] = {
+            "candidate": candidates.candidate_dict(row),
+            "revision": _revision(row, version_id),
+        }
+    return result
+
+
 def _state(conn, cid):
     ensure(conn)
     row = one(conn, "candidates", cid)
@@ -255,9 +283,7 @@ def _state(conn, cid):
     for key in ["current_salary_inr", "expected_salary_inr"]:
         if candidate[key] is not None:
             candidate[key] = str(candidate[key])
-    revision = hashlib.sha256(
-        json.dumps([row, latest["id"] if latest else None], sort_keys=True, default=str).encode()
-    ).hexdigest()
+    revision = _revision(row, latest["id"] if latest else None)
     return {
         "candidate": candidate,
         "extra": extra,
@@ -502,7 +528,11 @@ def save(engine, cid, data, role, *, connection=None):
         return _state(conn, cid)
 
 
-def intake(engine, data, role):
+def intake(engine, data, role, *, connection=None):
+    # Only the internal Gmail review service supplies an open transaction.
+    email_review = connection is not None
+    if email_review and (data.candidate.source != "EMAIL" or data.paste_format):
+        raise AtsError("Email intake must retain its source.")
     if data.paste_format:
         if (
             not data.raw_text
@@ -526,13 +556,13 @@ def intake(engine, data, role):
         and abs(data.candidate.experience_years - months / 12) > 1e-9
     ):
         raise AtsError("Reviewed experience years and months disagree.")
-    digest = _digest(data, "foundit-register")
-    with transaction(engine) as conn:
+    digest = _digest(data, "email-register" if email_review else "foundit-register")
+    with nullcontext(connection) if email_review else transaction(engine) as conn:
         ensure(conn)
         prior = _prior(conn, data, digest)
         if prior:
             return _state(conn, prior)
-        if not data.paste_format and data.candidate.source != "FOUNDIT_PASTE":
+        if not email_review and not data.paste_format and data.candidate.source != "FOUNDIT_PASTE":
             raise AtsError("Foundit intake must retain Foundit provenance.")
         if not (data.candidate.phone or data.candidate.email):
             raise AtsError(
@@ -580,7 +610,9 @@ def intake(engine, data, role):
             extra,
             {
                 "source_digest": data.source_digest,
-                "method": "CANDIDATE_PASTE_REVIEWED" if data.paste_format else "FOUNDIT_REVIEWED",
+                "method": "EMAIL_REVIEWED"
+                if email_review
+                else ("CANDIDATE_PASTE_REVIEWED" if data.paste_format else "FOUNDIT_REVIEWED"),
                 **(
                     {"paste_format": data.paste_format, "raw_text": data.raw_text}
                     if data.paste_format

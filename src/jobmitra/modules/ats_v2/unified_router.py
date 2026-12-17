@@ -88,6 +88,9 @@ def current_access(request: Request):
     try:
         role = access(request)
         result = {"editing": True, "role": role}
+        settings = request.app.state.settings
+        if settings.candidate_intake_root and settings.v12_backend == "postgresql":
+            result["candidate_intake"] = True
         if role == "OFFICE_LAN":
             from jobmitra.core.office_lan import OFFICE_ACTOR
 

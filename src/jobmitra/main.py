@@ -141,6 +141,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ats_v2_router)
     app.include_router(unified_v12_router)
     app.include_router(gmail_router)
+    if config.candidate_intake_root and config.v12_backend == "postgresql":
+        from jobmitra.modules.ats_v2.intake.router import router as intake_router
+
+        app.include_router(intake_router)
+        app.add_middleware(
+            AtsBodyLimit, max_bytes=262144, prefix="/api/v12/intake", json_bytes=262144
+        )
     app.add_middleware(LocalPreviewGuard, settings=config)
     app.add_middleware(OfficeLANGuard, policy=office_policy)
 

@@ -7,6 +7,7 @@ import stat
 import uuid
 import zipfile
 import zlib
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from xml.etree import ElementTree
@@ -182,6 +183,9 @@ def upload_resume(
     kind="ORIGINAL",
     metadata=None,
     reuse_existing=False,
+    *,
+    connection=None,
+    published=None,
 ):
     filename = _filename(filename)
     suffix = _validate(data, filename, max_bytes)
@@ -191,7 +195,7 @@ def upload_resume(
     metadata = metadata or {}
     path = None
     try:
-        with transaction(engine) as conn:
+        with nullcontext(connection) if connection is not None else transaction(engine) as conn:
             one(conn, "candidates", candidate_id)
             request_data = [
                 candidate_id,
@@ -251,6 +255,8 @@ def upload_resume(
                     break
             if relative is None:
                 relative, path = _publish(root, candidate_id, kind, data, suffix)
+                if published is not None:
+                    published.append(path)
             resume_id = _version(
                 conn,
                 candidate_id,
@@ -275,10 +281,12 @@ def upload_resume(
             receipts.record(
                 conn, "resume-upload", request_data, resume_id, candidate_id=candidate_id
             )
+            if connection is not None:
+                return _resume_public(one(conn, "candidate_resumes", resume_id))
         return get_resume(engine, candidate_id, resume_id)
     except Exception as error:
         storage_diagnostics.capture("resumes.upload_resume", error)
-        if path is not None:
+        if path is not None and connection is None:
             discard_unreferenced(engine, root, path)
         raise
 

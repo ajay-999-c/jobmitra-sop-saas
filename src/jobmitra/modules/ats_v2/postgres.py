@@ -13,6 +13,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, event, text
 
+INTAKE_TABLES = frozenset({"candidate_intake", "intake_decisions"})
 TABLES = frozenset(
     {
         "candidates",
@@ -120,7 +121,7 @@ def scoped_sql(statement, schema):
         from .onboarding_store import TABLES as ONBOARDING_TABLES
         from .workspace_store import OBJECTS
 
-        if word.strip('"') in TABLES | OBJECTS | ONBOARDING_TABLES | {
+        if word.strip('"') in TABLES | OBJECTS | INTAKE_TABLES | ONBOARDING_TABLES | {
             "v_payment_balances",
             "joining_date_versions",
         } and previous in {
@@ -217,6 +218,8 @@ def validate_postgres(engine):
         if joining:
             joining_date_store.validate(conn)
             extension_tables.add(joining_date_store.TABLE)
+        if INTAKE_TABLES <= names:
+            extension_tables |= INTAKE_TABLES
         if names - extension_tables != TABLES - {n for n in TABLES if n.startswith("v_")}:
             raise RuntimeError("V12 PostgreSQL table inventory mismatch.")
         if extended and conn.execute(
