@@ -22,7 +22,8 @@ _reconnect_tokens = set()
 
 
 class GmailError(Exception):
-    def __init__(self, reason, *, unknown=False, reconnect=False):
+    def __init__(self, reason, *, unknown=False, reconnect=False, diagnostic=None):
+        self.diagnostic = diagnostic
         self.reason, self.unknown, self.reconnect = reason, unknown, reconnect
         super().__init__(reason)
 
@@ -141,6 +142,7 @@ def validate_oauth_pair(client, token, *, shared=False):
         raise GmailError(
             "Check the Gmail OAuth pair. Inbox requires gmail.send and gmail.readonly.",
             reconnect=True,
+            diagnostic="required",
         )
 
 
@@ -153,10 +155,18 @@ def profile_email(token):
         )
         response = connection.getresponse()
         if response.status == 401:
-            raise Rejected("Gmail rejected the access token.", reconnect=True)
+            raise Rejected(
+                "Gmail rejected the access token.", reconnect=True, diagnostic="profile_rejected"
+            )
         if response.status != 200:
-            raise GmailError("Cannot verify the Gmail profile.", reconnect=response.status == 403)
+            raise GmailError(
+                "Cannot verify the Gmail profile.",
+                reconnect=response.status == 403,
+                diagnostic="profile_denied" if response.status == 403 else "profile",
+            )
         return json.loads(response.read(65536))["emailAddress"].lower()
+    except (http.client.HTTPException, OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise GmailError("Cannot verify the Gmail profile.", diagnostic="profile") from None
     finally:
         connection.close()
 
@@ -166,15 +176,26 @@ class Rejected(GmailError):
 
 
 def verify_access(settings, value, scopes):
-    if (
-        not value.valid
-        or not value.refresh_token
-        or set(value.scopes or ()) != set(scopes)
-        or (value.granted_scopes is not None and set(value.granted_scopes) != set(scopes))
+    if not value.refresh_token:
+        raise GmailError("Gmail offline access is missing.", reconnect=True, diagnostic="offline")
+    if not value.valid:
+        raise GmailError(
+            "Gmail access token is invalid.", reconnect=True, diagnostic="token_invalid"
+        )
+    if set(value.scopes or ()) != set(scopes) or (
+        value.granted_scopes is not None and set(value.granted_scopes) != set(scopes)
     ):
-        raise GmailError("Gmail did not grant the required permissions.", reconnect=True)
+        raise GmailError(
+            "Gmail did not grant the required permissions.",
+            reconnect=True,
+            diagnostic="permissions",
+        )
     if READ_SCOPE in scopes and profile_email(value.token) != settings.gmail_sender.lower():
-        raise GmailError("Gmail profile does not match JOBMITRA_GMAIL_SENDER.", reconnect=True)
+        raise GmailError(
+            "Gmail profile does not match JOBMITRA_GMAIL_SENDER.",
+            reconnect=True,
+            diagnostic="mailbox",
+        )
 
 
 def _load(settings, paths, shared):
@@ -198,13 +219,34 @@ def inbox_configured(settings):
 
 
 def refreshed(settings, client, token):
+    from google.auth.exceptions import RefreshError
     from google.oauth2.credentials import Credentials
     from google_auth_httplib2 import Request
     from httplib2 import Http
 
     scopes = token["scopes"]
     value = Credentials.from_authorized_user_info(token, scopes=scopes)
-    value.refresh(Request(http=Http(timeout=TIMEOUT)))
+    # Normalize failures here, before the Windows token lock can interpret a network
+    # OSError as a vault/ACL failure. Never forward Google's response or exception text.
+    try:
+        value.refresh(Request(http=Http(timeout=TIMEOUT)))
+    except RefreshError as exc:
+        details = next((arg for arg in exc.args if isinstance(arg, dict)), {})
+        reason = details.get("error")
+        diagnostic = "refresh" if exc.retryable else "token_invalid"
+        if reason == "invalid_client":
+            diagnostic = "client_rejected"
+        elif reason == "invalid_scope":
+            diagnostic = "permissions"
+        raise GmailError(
+            "Gmail refresh failed. Check authorization.",
+            reconnect=not exc.retryable,
+            diagnostic=diagnostic,
+        ) from None
+    except Exception:
+        raise GmailError(
+            "Gmail authorization service is temporarily unavailable.", diagnostic="refresh"
+        ) from None
     verify_access(settings, value, scopes)
     validate_oauth_pair(client, json.loads(value.to_json()), shared=READ_SCOPE in scopes)
     return value
@@ -212,7 +254,7 @@ def refreshed(settings, client, token):
 
 def credentials(settings, *, shared=False, rejected=None, force_refresh=False):
     """Re-read under the process and OS locks. A concurrent refresh wins over a stale 401."""
-    from google.auth.exceptions import RefreshError, TransportError
+    from google.auth.exceptions import TransportError
     from google.oauth2.credentials import Credentials
 
     try:
@@ -230,16 +272,10 @@ def credentials(settings, *, shared=False, rejected=None, force_refresh=False):
                 except Rejected:
                     pass
             value = refreshed(settings, client, token)
-            _persist(paths[1], value, storage=settings.gmail_windows_storage)
+            _save_token(paths[1], value, storage=settings.gmail_windows_storage)
             return value
     except GmailError:
         raise
-    except RefreshError as exc:
-        if exc.retryable:
-            raise GmailError("Gmail authorization service is temporarily unavailable.") from None
-        raise GmailError(
-            "Gmail authorization expired or was revoked. Reconnect required.", reconnect=True
-        ) from None
     except (TransportError, http.client.HTTPException, TimeoutError, ConnectionError):
         raise GmailError("Gmail authorization service is temporarily unavailable.") from None
     except (OSError, ValueError, KeyError, TypeError):
@@ -254,18 +290,21 @@ def _enrollment_files(settings, paths):
     """Read only through the configured private store. Never treat an unsafe file as absent."""
     client_path, token_path = paths
     storage = settings.gmail_windows_storage
-    client = _private_file(client_path, storage=storage)["installed"]
+    document = _private_file(client_path, storage=storage)
+    client = document.get("installed") if isinstance(document, dict) else None
     if (
-        not client.get("client_id")
+        not isinstance(client, dict)
+        or not client.get("client_id")
         or not client.get("client_secret")
-        or client.get("token_uri") != TOKEN_URI
-        or client.get("auth_uri")
+        # Older send-only exports can omit these fields. All requests use pinned endpoints.
+        or client.get("token_uri", TOKEN_URI) != TOKEN_URI
+        or client.get("auth_uri", "https://accounts.google.com/o/oauth2/v2/auth")
         not in {
             "https://accounts.google.com/o/oauth2/auth",
             "https://accounts.google.com/o/oauth2/v2/auth",
         }
     ):
-        raise GmailError("Use the configured Google Desktop OAuth client.")
+        raise GmailError("Use the configured Google Desktop OAuth client.", diagnostic="client")
     if sys.platform == "win32":
         from .gmail_windows import STORAGE_ERRORS, Vault
 
@@ -283,20 +322,42 @@ def _enrollment_files(settings, paths):
     return client, previous
 
 
+def needs_consent(settings):
+    """Read through the private store first. Bad ACLs are not a reason to request consent."""
+    with token_lock(settings) as paths:
+        client, saved = _enrollment_files(settings, paths)
+        try:
+            validate_oauth_pair(client, saved, shared=True)
+        except GmailError:
+            return True
+        return False
+
+
 def replace_grant(settings, consent):
     """Do not hold up sending during browser consent or clobber a concurrent refresh."""
     with token_lock(settings) as paths:
         client, previous = _enrollment_files(settings, paths)
     candidate = consent(client)
-    validate_oauth_pair(client, candidate, shared=True)
+    try:
+        validate_oauth_pair(client, candidate, shared=True)
+    except GmailError:
+        raise GmailError("Invalid replacement grant.", diagnostic="permissions") from None
     with token_lock(settings) as paths:
         if (client, previous) != _enrollment_files(settings, paths):
-            raise GmailError("Gmail files changed during consent. Run authorization again.")
+            raise GmailError(
+                "Gmail files changed during consent. Run authorization again.", diagnostic="changed"
+            )
         value = refreshed(settings, client, candidate)
-        storage = settings.gmail_windows_storage
-        if sys.platform == "win32" and previous is None:
+        _save_token(paths[1], value, storage=settings.gmail_windows_storage, new=previous is None)
+
+
+def _save_token(path, value, *, storage, new=False):
+    try:
+        if new and sys.platform == "win32":
             from .gmail_windows import Vault
 
-            Vault(storage=storage).publish(paths[1], json.loads(value.to_json()))
+            Vault(storage=storage).publish(path, json.loads(value.to_json()))
         else:
-            _persist(paths[1], value, storage=storage)
+            _persist(path, value, storage=storage)
+    except Exception:
+        raise GmailError("Gmail token persistence failed.", diagnostic="write") from None

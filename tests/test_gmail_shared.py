@@ -289,6 +289,7 @@ def test_loopback_consent_state_pkce_and_exact_grant(shared, monkeypatch):
         grant = cli.consent(client, shared.gmail_sender, 0)
         params = browser.result.result()
     assert set(grant["scopes"]) == set(oauth.SCOPES) == set(params["scope"][0].split())
+    assert set(params["prompt"][0].split()) == {"select_account", "consent"}
     assert params["access_type"] == ["offline"] and params["code_challenge_method"] == ["S256"]
     form = parse_qs(connection.request.call_args.args[2])
     assert form["code"] == ["right"] and params["redirect_uri"] == form["redirect_uri"]
@@ -360,3 +361,144 @@ def test_invalid_refresh_cannot_replace_shared_token(shared):
     ):
         oauth.credentials(shared, shared=True, rejected="synthetic-access")
     assert shared.gmail_token_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("scope", oauth.SCOPES)
+@pytest.mark.parametrize(
+    "failure,code",
+    [
+        ("check", 15),
+        ("denied", 18),
+        ("partial", 21),
+        ("wrong-account", 24),
+        ("acl", 13),
+        ("offline", 20),
+        ("publication", 26),
+        ("invalid-client", 32),
+        ("scope-lost", 21),
+        ("success", 0),
+    ],
+)
+def test_windows_task_upgrade_and_sanitized_results(
+    plain, tmp_path, monkeypatch, capsys, scope, failure, code
+):
+    cfg, private, api, client, token = plain
+    cfg = cfg.model_copy(
+        update=dict(
+            gmail_credentials_file=client,
+            gmail_token_file=token,
+            candidate_intake_root=tmp_path.resolve() / "data",
+            gmail_sender="jobs@jobmitra.com",
+        )
+    )
+    # Legacy Desktop export uses the pinned Google endpoints with only ID and secret.
+    original = dict(private.read(token), scopes=[scope])
+    private.persist(token, original)
+    before = dict(api.files)
+    env = tmp_path / "private fixture.env"
+    env.write_text("# no real settings\n")
+    monkeypatch.setattr(cli, "get_settings", lambda: cfg)
+    monkeypatch.setattr(
+        oauth,
+        "profile_email",
+        Mock(
+            return_value=(
+                "other-private@example.test" if failure == "wrong-account" else cfg.gmail_sender
+            )
+        ),
+    )
+    if failure == "acl":
+        api.attack = "everyone"
+    if failure == "publication":
+        api.attack = "rename"
+
+    def consent(desktop, email, port):
+        assert email == cfg.gmail_sender and port == 54321
+        assert api.files == before
+        if failure in ("denied", "offline"):
+            raise cli.failure(failure)
+        return dict(
+            original,
+            refresh_token="private-replacement",
+            scopes=[scope] if failure == "partial" else list(oauth.SCOPES),
+        )
+
+    dialog = Mock(side_effect=consent)
+    monkeypatch.setattr(cli, "consent", dialog)
+
+    def verify(uri, method, body, **kwargs):
+        # Use the real google-auth refresh logic, replacing only its HTTP call.
+        assert api.files == before and uri == oauth.TOKEN_URI and method == "POST"
+        form = parse_qs(body.decode())
+        assert form["refresh_token"] == ["private-replacement"]
+        assert set(form["scope"][0].split()) == set(oauth.SCOPES)
+        if failure == "invalid-client":
+            return Response(
+                {"status": "400"}
+            ), b'{"error":"invalid_client","error_description":"mock-secret"}'
+        scopes = [scope] if failure == "scope-lost" else oauth.SCOPES
+        return (
+            Response({"status": "200"}),
+            json.dumps(
+                dict(access_token="verified-access", expires_in=3600, scope=" ".join(scopes))
+            ).encode(),
+        )
+
+    mode = ["--check"] if failure == "check" else ["--authorize", "--port", "54321"]
+    with patch("httplib2.Http.request", side_effect=verify) as refreshed:
+        result = cli.main(["--env-file", str(env), *mode, "--task-id", "1" * 32])
+    captured = capsys.readouterr()
+    assert result == code, captured.err
+    assert dialog.call_count == int(failure not in ("acl", "check"))
+    assert refreshed.call_count == int(
+        failure in ("success", "wrong-account", "publication", "invalid-client", "scope-lost")
+    )
+    for sensitive in (
+        "mock-secret",
+        "private-replacement",
+        "other-private",
+        "mock-refresh",
+        str(env),
+    ):
+        assert sensitive not in captured.err + captured.out
+    if result:
+        assert f"[{code}]" in captured.err
+        assert api.files == before
+        assert not (cfg.candidate_intake_root / "mailbox.json").exists()
+    else:
+        assert private.read(token)["refresh_token"] == "private-replacement"
+        assert set(private.read(token)["scopes"]) == set(oauth.SCOPES)
+        assert Settings(cfg).account() == cfg.gmail_sender
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--check", "--authorize"],
+        ["--port", "50001"],
+        ["--task-id", "0" * 32],
+        ["--authorize", "--port", "invalid-private"],
+        ["--authorize", "--port", "65536"],
+    ],
+)
+def test_invalid_task_arguments_never_look_like_a_missing_grant(args, capsys):
+    with patch.object(cli, "get_settings") as config:
+        assert cli.main(args) == 10
+    config.assert_not_called()
+    assert "invalid-private" not in capsys.readouterr().err
+
+
+def test_cli_never_logs_raw_errors(shared, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_settings", lambda: shared)
+    monkeypatch.setattr(
+        cli,
+        "activate",
+        Mock(
+            side_effect=oauth.GmailError(
+                "sensitive OAuth response", reconnect=True, diagnostic="mailbox"
+            )
+        ),
+    )
+    assert cli.main(["--authorize"]) == 24
+    error = capsys.readouterr().err
+    assert "JOBMITRA_GMAIL_SENDER" in error and "sensitive" not in error

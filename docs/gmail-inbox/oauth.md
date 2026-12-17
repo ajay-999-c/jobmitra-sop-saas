@@ -57,6 +57,23 @@ git log -1 --oneline
 
 The helper checks the existing grant first. When prompted, use **jobs@jobmitra.com** and grant both permissions within five minutes. The temporary LocalSystem task uses the existing Windows vault and removes its task registration on exit. Only the administrator's browser opens the loopback consent page. If a check fails, resolve it before starting the updated service. To verify again without opening consent, run `.\scripts\authorize_windows_gmail.ps1`. Verification refreshes the token and checks the Google profile without importing or sending mail. Check the connected address in Inbox and Email Studio. A later ordinary restart is `nssm restart JobmitraV12Performance`.
 
+### Troubleshooting the Windows helper
+
+The wrapper verifies the registered task arguments and opens the browser only after the loopback listener matches the LocalSystem SID, Python command, exact helper and ENV paths, port and per-run task ID. The helper reads the existing grant offline first. A send-only or read-only grant goes straight to consent with `-Authorize`. A valid shared grant needs no browser.
+
+| Result | Action |
+| --- | --- |
+| 2 or 10 | Confirm the NSSM checkout, virtual environment and updated scripts are together. The old wrapper used 2 for several unrelated failures. |
+| 13 or 14 | Verify the protected NTFS files, lock and Desktop client. Preserve the original files and ACLs. |
+| 15 | Verification only. Run `.\scripts\authorize_windows_gmail.ps1 -Authorize`. |
+| 16–18 | Check the loopback listener and complete consent in the local browser within five minutes. |
+| 20 or 21 | Approve offline access and both Gmail permissions. Never edit scopes in the token file. |
+| 24 | Select the Google account configured in `JOBMITRA_GMAIL_SENDER`. |
+| 25 or 26 | Check for a competing refresh or failed publication. Verify the token before retrying. |
+| 29 or 32 | Check Gmail API enablement, Workspace policy or the Desktop client as indicated. |
+
+The [complete result list](../../scripts/gmail_authorization_errors.json) contains only fixed messages. Share the numeric result and message for troubleshooting. Keep OAuth JSON, callback URLs, browser codes and command lines private.
+
 ## Mac
 
 Use the same sender and file variables with absolute paths in a single owner-only directory outside the repository (directory 700, files 600). Keep the intake root separate. Use `JOBMITRA_GMAIL_DEPLOYMENT=mac_loopback`, the existing local direct editing profile and Office LAN disabled. The saved-data preview launcher intentionally disables Gmail. From the integrated checkout with its virtual environment active, use the following commands.
