@@ -33,7 +33,70 @@ def get(conn, box, aid, lock=False):
     )
     if not row:
         raise AtsError("Application not found.", 404)
+    if getattr(box, "restricted", False):
+        from .permissions import visible
+
+        if not visible(row):
+            raise AtsError("Application not found.", 404)
     return dict(row)
+
+
+def header(m):
+    return {
+        k: (m.get(k) or "").replace("\x00", "")
+        for k in ("subject", "sender", "sender_name", "extensions")
+    }
+
+
+def index(engine, box, after):
+    """Project headers only. Backfill existing queue rows without changing review state."""
+    if not after:
+        with engine.connect() as conn:
+            after = conn.scalar(
+                text("""SELECT COALESCE(min(local_id) FILTER
+                (WHERE NOT (payload ? 'header'))-1,max(local_id),0)
+                FROM candidate_intake WHERE mailbox_key=:key"""),
+                {"key": box.key},
+            )
+    rows = box.headers(after, 101)
+    if rows:
+        batch = []
+        for m in rows[:100]:
+            payload = dict(
+                header=header(m),
+                source="Unknown",
+                category="UNCLASSIFIED",
+                fields={},
+                files=[],
+                suggested_file=None,
+                signals=[],
+                corrections={},
+                keys=[],
+                evidence={},
+                received=m["received"],
+                context="",
+                multiple=False,
+            )
+            batch.append(dict(mid=m["gmail_id"], lid=m["id"], ts=m["received"], p=payload))
+        with transaction(engine) as conn:
+            params = {"k": box.key, "batch": JSON(batch)}
+            conn.execute(
+                text("""INSERT INTO candidate_intake(mailbox_key,gmail_id,local_id,
+              slot,received,status,duplicate,payload,suggestions)
+              SELECT :k,b.mid,b.lid,0,b.ts,'IMPORTED','NEW_CANDIDATE',b.p,'[]'
+              FROM jsonb_to_recordset(CAST(:batch AS jsonb))
+              AS b(mid text,lid bigint,ts bigint,p jsonb)
+              ON CONFLICT(mailbox_key,gmail_id,slot) DO NOTHING"""),
+                params,
+            )
+            conn.execute(
+                text("""UPDATE candidate_intake AS i SET payload=jsonb_set(i.payload,
+             '{header}',b.p->'header') FROM jsonb_to_recordset(CAST(:batch AS jsonb))
+             AS b(mid text,p jsonb) WHERE i.mailbox_key=:k AND i.gmail_id=b.mid
+             AND NOT (i.payload ? 'header')"""),
+                params,
+            )
+    return dict(after=rows[min(99, len(rows) - 1)]["id"] if rows else after, more=len(rows) > 100)
 
 
 def contacts(conn):
@@ -57,7 +120,18 @@ def ingest(engine, box, limit, retry=None, revision=None):
                 text("SELECT max(local_id) FROM candidate_intake WHERE mailbox_key=:k"),
                 {"k": box.key},
             )
-            rows = box.pending(cursor or 0, 11)
+            waiting = (
+                conn.execute(
+                    text("""SELECT id AS aid,local_id AS id,gmail_id,received,
+                payload->'header' AS header FROM candidate_intake
+                WHERE mailbox_key=:k AND status='IMPORTED' ORDER BY local_id LIMIT 11"""),
+                    {"k": box.key},
+                )
+                .mappings()
+                .all()
+            )
+            rows = [dict(r) for r in waiting]
+            rows.extend(box.pending(cursor or 0, 11 - len(rows)))
     parsed = []
     inserted = failed = 0
     # Parsing happens outside the ATS writer lock. A record is committed only
@@ -66,6 +140,10 @@ def ingest(engine, box, limit, retry=None, revision=None):
         try:
             m = box.message(row["gmail_id"])
             items = list(extraction.applications(box, m, known, limit))
+            for item in items:
+                item["header"] = dict(
+                    header(m), extensions=",".join(f["extension"] or "" for f in m["files"])
+                )
         except Exception:
             items = [
                 dict(
@@ -81,6 +159,7 @@ def ingest(engine, box, limit, retry=None, revision=None):
                     multiple=False,
                     received=row["received"],
                     failed=True,
+                    header=row.get("header", {}),
                 )
             ]
         parsed.append((row, items))
@@ -105,7 +184,14 @@ def ingest(engine, box, limit, retry=None, revision=None):
                     payload=JSON(item),
                     suggestions=JSON(matching.top(item, jds)),
                 )
-                if retry and not slot:
+                if row.get("aid") and not slot:
+                    aid = conn.scalar(
+                        text("""UPDATE candidate_intake SET payload=CAST(:payload AS jsonb),
+                        suggestions=CAST(:suggestions AS jsonb),revision=revision+1
+                        WHERE id=:id AND status='IMPORTED' RETURNING id"""),
+                        {**args, "id": row["aid"]},
+                    )
+                elif retry and not slot:
                     aid = retry
                     conn.execute(
                         text("""UPDATE candidate_intake SET payload=CAST(:payload AS jsonb),
@@ -182,28 +268,36 @@ def refresh_related(conn, box, keys, exclude):
 
 def browse(conn, box, filters):
     params = {"key": box.key}
-    summary = dict(
-        conn.execute(
-            text("""SELECT count(*) AS total,
-        count(*) FILTER (WHERE duplicate='NEW_CANDIDATE' AND status NOT IN
-          ('PROCESSING_FAILED','NOT_A_CANDIDATE') AND payload->>'category' IN
-          ('DIRECT_APPLICATION','JOB_PORTAL_APPLICATION','RESUME_UPDATE',
-           'CANDIDATE_FOLLOW_UP')) AS new,
-        count(*) FILTER (WHERE duplicate='EXISTING_CANDIDATE') AS existing,
-        count(*) FILTER (WHERE duplicate IN ('POSSIBLE_DUPLICATE',
-          'CONFLICTING_IDENTITY')) AS possible,
-        count(*) FILTER (WHERE status IN ('PENDING_REVIEW','DUPLICATE_REVIEW')) AS pending,
-        count(*) FILTER (WHERE status='ADDED_TO_JD') AS added,
-        count(*) FILTER (WHERE status='ON_HOLD') AS held,
-        count(*) FILTER (WHERE status='PROCESSING_FAILED') AS failed
-        FROM candidate_intake WHERE mailbox_key=:key"""),
-            params,
-        )
-        .mappings()
-        .one()
-    )
+    candidate = """(payload->>'category' IN ('DIRECT_APPLICATION','JOB_PORTAL_APPLICATION',
+        'RESUME_UPDATE','CANDIDATE_FOLLOW_UP') AND status<>'NOT_A_CANDIDATE')"""
+    tabs = {
+        "total": "TRUE",
+        "applications": candidate,
+        "new": candidate + " AND duplicate='NEW_CANDIDATE'",
+        "existing": candidate + " AND duplicate='EXISTING_CANDIDATE'",
+        "possible": candidate + " AND duplicate IN ('POSSIBLE_DUPLICATE','CONFLICTING_IDENTITY')",
+        "pending": "status IN ('PENDING_REVIEW','DUPLICATE_REVIEW')",
+        "processed": "status IN ('ADDED_TO_JD','SAVED_TO_DATABASE',"
+        "'REJECTED_FOR_JD','NOT_A_CANDIDATE')",
+        "held": "status='ON_HOLD'",
+        "company": "payload->>'category'='COMPANY_COMMUNICATION'",
+        "promotional": "payload->>'category'='PROMOTIONAL'",
+        "unclassified": "payload->>'category'='UNCLASSIFIED' AND status<>'IMPORTED'",
+        "waiting": "status='IMPORTED'",
+        "failed": "status='PROCESSING_FAILED'",
+        "added": "status='ADDED_TO_JD'",
+    }
     clauses = ["mailbox_key=:key"]
+    if getattr(box, "restricted", False):
+        clauses.extend([candidate, "payload->>'released'='true'"])
     for name, column in {
+        "name": "payload->'fields'->>'full_name'",
+        "email": "concat(payload->'fields'->>'email',' ',payload->'header'->>'sender')",
+        "subject": "payload->'header'->>'subject'",
+        "sender": "concat(payload->'header'->>'sender_name',' ',payload->'header'->>'sender')",
+        "q": """concat_ws(' ',payload->'fields'->>'full_name',payload->'fields'->>'email',
+            payload->'header'->>'subject',payload->'header'->>'sender_name',
+            payload->'header'->>'sender',payload->'fields'->>'applied_role')""",
         "status": "status",
         "duplicate": "duplicate",
         "source": "payload->>'source'",
@@ -241,11 +335,42 @@ def browse(conn, box, filters):
         clauses.append("""EXISTS (SELECT 1 FROM jsonb_array_elements(suggestions) AS s
             WHERE concat(s->>'jd_code',' ',s->>'title',' ',s->>'company_name') ILIKE :jd)""")
         params["jd"] = "%" + jd + "%"
+    if value := filters.get("body"):
+        if getattr(box, "restricted", False):
+            raise AtsError("Mailbox permission required.", 403)
+        clauses.append("local_id=ANY(:local_ids)")
+        params["local_ids"] = box.body_matches(value)
+    if value := filters.get("attachment"):
+        column = "COALESCE(payload->'header'->>'extensions','')"
+        if value in {"yes", "no"}:
+            clauses.append(column + ("<>''" if value == "yes" else "=''"))
+        else:
+            clauses.append(":ext=ANY(string_to_array(" + column + ",','))")
+            params["ext"] = value
+    if filters.get("source") == "Other Job Portals":
+        clauses.remove("(payload->>'source') = :source")
+        clauses.append("payload->>'source' IN ('Other Job Portals','Apna')")
+        params.pop("source")
+    # One message may generate multiple application rows (separate resumes).
+    sums = ", ".join(
+        ("count(DISTINCT gmail_id)" if name == "total" else "count(*)")
+        + f" FILTER (WHERE {expr}) AS {name}"
+        for name, expr in tabs.items()
+    )
+    summary = dict(
+        conn.execute(
+            text("SELECT " + sums + " FROM candidate_intake WHERE " + " AND ".join(clauses)), params
+        )
+        .mappings()
+        .one()
+    )
+    clauses.append(tabs.get(filters.get("tab"), "TRUE"))
     where = " AND ".join(clauses)
     total = conn.scalar(text("SELECT count(*) FROM candidate_intake WHERE " + where), params)
     rows = conn.execute(
         text(
             """SELECT id,received,status,reviewer,duplicate,revision,
+        payload->'header' AS header,
         payload->>'source' AS source,payload->>'category' AS category,
         payload->'fields' AS fields,payload->>'suggested_file' AS resume,
         payload->'files' AS files,payload->'suggested_file' AS suggested_file,
@@ -259,7 +384,9 @@ def browse(conn, box, filters):
     jds = matching.active(conn)
     pending = [r for r in items if r["status"] in {PENDING, DUP, "ON_HOLD"}]
     if pending:
-        checks = matching.compare(conn, pending, mailbox_key=box.key)
+        checks = matching.compare(
+            conn, pending, mailbox_key=box.key, restricted=getattr(box, "restricted", False)
+        )
         for item, check in zip(pending, checks, strict=True):
             item["duplicate"] = check["status"]
     for item in items:

@@ -259,6 +259,7 @@ shell='{% raw %}'+shell.replace('{{ workspace_section }}','{% endraw %}{{ worksp
 shell=shell.replace(/(<div role="tablist" class="unified-switcher" aria-label="Recruitment workspaces">)([\s\S]*?)(<\/div>)/,(_,open,body,close)=>{
  const buttons=Object.fromEntries([...body.matchAll(/<button id="([^"]+)"[^>]*>[\s\S]*?<\/button>/g)].map(m=>[m[1],m[0].replace(/aria-selected="(?:true|false)"/,`aria-selected="${m[1]==='unifiedJDTab'}"`)]));
  buttons.unifiedEmployeesTab='<button id="unifiedEmployeesTab" type="button" role="tab" aria-selected="false">Employees</button>';
+ buttons.unifiedEmailTab += '{% endraw %}{% if gmail_inbox %}<button type="button" role="tab" aria-selected="false" onclick="location.assign(&quot;/workspace-v12/gmail-inbox&quot;)">Gmail Inbox</button>{% endif %}{% raw %}';
  return open+['unifiedJDTab','unifiedCandidateTab','unifiedEmailTab','unifiedCompaniesTab','unifiedEmployeesTab'].map(id=>buttons[id]).join('')+close;
 });
 shell=shell.replace('</style>','\n.unified-header{height:62px;min-height:62px;padding:0 24px;gap:24px}.unified-brand{font-size:25px}.unified-switcher{height:62px;align-items:stretch}.unified-switcher{background:white;border-radius:0;padding:0}.unified-switcher button{background:white;border-radius:0;box-shadow:none;padding:0 17px;border-bottom:3px solid transparent}.unified-switcher button[aria-selected="true"]{box-shadow:none;border-bottom-color:#ce2333}@media(max-width:700px){.unified-header{height:auto;padding:10px 12px}.unified-switcher{height:35px}}\n</style>');

@@ -65,6 +65,34 @@ class Inbox:
                 )
             ]
 
+    def headers(self, after, limit):
+        with self.db() as db:
+            return [
+                dict(m)
+                for m in db.execute(
+                    """
+                SELECT id,gmail_id,received,subject,sender,sender_name,
+                (SELECT group_concat(DISTINCT extension) FROM gmail_attachments
+                 WHERE email_id=m.id AND inline=0) AS extensions
+                FROM gmail_messages m WHERE mailbox=? AND id>? ORDER BY id LIMIT ?""",
+                    (self.mailbox, after, limit),
+                )
+            ]
+
+    def body_matches(self, value):
+        if len(value) < 3:
+            raise AtsError("Enter at least three characters for body search.")
+        with self.db() as db:
+            return [
+                r[0]
+                for r in db.execute(
+                    """SELECT m.id FROM body_search
+              JOIN gmail_messages m ON m.id=body_search.rowid
+              WHERE m.mailbox=? AND body_search MATCH ?""",
+                    (self.mailbox, '"' + value.casefold().replace('"', '""') + '"'),
+                )
+            ]
+
     def message(self, mid):
         with self.db() as db:
             m = db.execute(

@@ -131,7 +131,18 @@ def score(item, j):
     points = sum(weights[k] * v for k, v in factors.items() if v is not None)
     coverage = sum(weights[k] for k, v in factors.items() if v is not None)
     return {
-        **{k: j[k] for k in ("id", "jd_code", "title", "company_name", "location")},
+        **{
+            k: j[k]
+            for k in (
+                "id",
+                "jd_code",
+                "title",
+                "company_name",
+                "location",
+                "experience_min",
+                "experience_max",
+            )
+        },
         "score": round(points),
         "coverage": coverage,
         "exact_reference": explicit,
@@ -172,7 +183,7 @@ def identities(item):
     return values
 
 
-def compare(conn, items, *, mailbox_key=None, history=True, details=False):
+def compare(conn, items, *, mailbox_key=None, history=True, details=False, restricted=False):
     """One bounded matching query per source for a batch of intake items."""
     keys = [identities(i) for i in items]
 
@@ -213,8 +224,13 @@ def compare(conn, items, *, mailbox_key=None, history=True, details=False):
                 text("""SELECT id,status,candidate_id,payload->'keys' AS identifiers
             FROM candidate_intake WHERE mailbox_key=:mailbox
             AND payload->'keys' ?| CAST(:keys AS text[])
-            AND status<>'NOT_A_CANDIDATE'"""),
-                {"mailbox": mailbox_key, "keys": list({k for d in keys for k in d})},
+            AND status<>'NOT_A_CANDIDATE'
+            AND (:restricted=0 OR payload->>'released'='true')"""),
+                {
+                    "mailbox": mailbox_key,
+                    "restricted": int(restricted),
+                    "keys": list({k for d in keys for k in d}),
+                },
             )
             .mappings()
             .all()

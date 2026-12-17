@@ -20,7 +20,13 @@ CATEGORIES = (
     "PROMOTIONAL",
     "UNCLASSIFIED",
 )
-SOURCES = ("Direct Gmail", *RULES["domains"], "Unknown")
+SOURCES = (
+    "Direct Gmail",
+    *RULES["domains"],
+    "Other Job Portals",
+    "Forwarded Applications",
+    "Unknown",
+)
 LABELS = {
     "name": "full_name",
     "full name": "full_name",
@@ -166,6 +172,10 @@ def classify(m, files, contacts):
         category = "DIRECT_APPLICATION"
     else:
         category = "UNCLASSIFIED"
+    if forwarded:
+        source = "Forwarded Applications"
+    elif src == "Other":
+        source = "Other Job Portals"
     if not src and source == "Unknown" and category in CATEGORIES[:4]:
         source = "Other"
     return category, source, signals
@@ -302,7 +312,7 @@ def extract(m, category, source, signals, resume, contacts, multiple):
             if forwarded:
                 body = re.split(r"(?im)^.*(?:forwarded message|original message).*?$", body)[-1]
                 body = re.sub(r"(?im)^\s*(from|to|subject|date|sent|cc|reply-to):.*$", "", body)
-            if source in RULES["domains"] and (portal(m["sender"]) or forwarded):
+            if portal(m["sender"]) and not forwarded:
                 # Foundit places employer-written job copy after the short preamble.
                 parse(re.split(r"(?im)^\s*(?:dear|hello|hi)\b", body)[0], "Portal fields", True)
                 if not forwarded:

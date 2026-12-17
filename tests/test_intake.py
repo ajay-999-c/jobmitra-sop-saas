@@ -586,11 +586,31 @@ def test_pg_authorization_filters_and_private_paths(restored, monkeypatch):
     with sqlite3.connect(inbox / "inbox.sqlite3") as db:
         db.execute("UPDATE gmail_messages SET mailbox=?", (mailbox,))
     api = "/api/v12/intake"
-    with TestClient(create_app(cfg)) as client:
+    key, limited = uuid4().hex, uuid4().hex
+    cfg.gmail_inbox_users = SecretStr(
+        json.dumps(
+            {
+                "Reviewer": {
+                    "sha256": hashlib.sha256(key.encode()).hexdigest(),
+                    "permissions": ["applications", "mailbox", "register", "download"],
+                },
+                "Reader": {
+                    "sha256": hashlib.sha256(limited.encode()).hexdigest(),
+                    "permissions": ["applications"],
+                },
+            }
+        )
+    )
+    with TestClient(create_app(cfg), base_url="https://testserver") as client:
         client.headers.update({"X-Jobmitra-UI": "1"})
         assert client.get(api).status_code == 403
         assert client.post(api + "/process").status_code == 403
         assert client.post("/api/v12/access", json={"token": token}).status_code == 200
+        assert client.get(api).status_code == 403
+        assert client.post(api + "/unlock", json={"key": key}).status_code == 200
+        assert client.post(api + "/sync", json={}).status_code == 403
+        assert client.post(api + "/index").status_code == 200
+        assert client.get(api).json()["summary"]["waiting"] == 1
         assert (
             client.post(api + "/process", headers={"Origin": "https://wrong.test"}).status_code
             == 403
@@ -616,12 +636,48 @@ def test_pg_authorization_filters_and_private_paths(restored, monkeypatch):
         assert "body_path" not in detail.text and str(inbox) not in detail.text
         assert token not in detail.text
         assert client.get(f"{api}/{aid}/preview/1").json()["status"] == "RESUME"
+        assert client.get(f"{api}/{aid}/download/1").status_code == 200
+        assert client.post(api + "/unlock", json={"key": limited}).status_code == 200
+        assert client.get(api).json()["total"] == 0
+        assert client.get(f"{api}/{aid}").status_code == 404
+        assert client.get(f"{api}/{aid}/download/1").status_code == 403
+        assert client.post(api + "/process").status_code == 403
+        assert client.post(api + "/unlock", json={"key": key}).status_code == 200
+        assert (
+            client.post(
+                f"{api}/{aid}/decision",
+                json=decision(detail.json(), "add").model_dump(),
+                headers={"Idempotency-Key": str(uuid4())},
+            ).status_code
+            == 403
+        )
         assert (
             client.post(
                 f"{api}/{aid}/decision", json=decision(detail.json()).model_dump()
             ).status_code
             == 422
         )
+
+        response = client.post(
+            f"{api}/{aid}/decision",
+            json=decision(detail.json(), "draft", release=True, actor_name="Spoofed").model_dump(),
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 200
+        assert client.post(api + "/unlock", json={"key": limited}).status_code == 200
+        shared = client.get(f"{api}/{aid}").json()
+        assert shared["history"][0]["actor"] == "Reviewer"
+        assert client.get(api).json()["summary"]["applications"] == 1
+        assert (
+            client.post(
+                f"{api}/{aid}/decision",
+                json=decision(shared).model_dump(),
+                headers={"Idempotency-Key": str(uuid4())},
+            ).status_code
+            == 403
+        )
+        assert client.post(api + "/lock").status_code == 200
+        assert client.get(api).status_code == 403
 
 
 def test_document_statuses_and_boundary(tmp_path):
@@ -684,3 +740,99 @@ def test_pg_before_migration_readonly_report(restored):
     assert email not in json.dumps(report)
     with engine.connect() as conn:
         assert before == conn.scalar(text("SELECT count(*) FROM candidate_intake"))
+
+
+def test_pg_headers_restart_and_summary(restored, monkeypatch):
+    engine, cfg = restored
+    box = fixture(
+        cfg.candidate_intake_root,
+        [
+            message(
+                gmail_id=str(i),
+                sender=uuid4().hex + "@example.test",
+                subject="Application for Analyst",
+            )
+            for i in range(26)
+        ],
+    )
+    box.key = uuid4().hex
+    with monkeypatch.context() as patch:
+        patch.setattr(box, "message", lambda *a: pytest.fail("read body during indexing"))
+        queue.index(engine, box, 0)
+        queue.index(engine, box, 0)
+    with engine.connect() as conn:
+        data = queue.browse(conn, box, {"q": "Analyst", "page": 2})
+        assert len(data["items"]) == 1 and data["summary"]["waiting"] == 26
+    assert queue.ingest(engine, box, cfg.resume_max_bytes)["processed"] == 10
+    with engine.connect() as conn:
+        data = queue.browse(conn, box, {"page": 1, "tab": "applications"})
+        assert data["total"] == 10 and data["summary"]["waiting"] == 16
+        aid = data["items"][0]["id"]
+        detail = review.details(conn, box, aid)
+    d = decision(detail, "hold", changes={"current_city": "Indore"})
+    review.decide(engine, box, cfg, aid, d, "OPERATOR_TOKEN", uuid4())
+    engine.dispose()
+    queue.index(engine, box, 0)
+    for count in [10, 6, 0]:
+        assert queue.ingest(engine, box, cfg.resume_max_bytes)["processed"] == count
+    with engine.connect() as conn:
+        data = queue.browse(conn, box, {"page": 1, "tab": "held"})
+        assert data["total"] == 1 and data["summary"]["total"] == 26
+        assert data["items"][0]["fields"]["current_city"] == "Indore"
+
+
+def test_pg_multiple_records_per_message(restored):
+    engine, cfg = restored
+    box = fixture(
+        cfg.candidate_intake_root,
+        [
+            message(
+                body="",
+                subject="",
+                files=[
+                    docx("Example Tester", uuid4().hex + "@example.test"),
+                    docx("Other Tester", uuid4().hex + "@example.test"),
+                ],
+            )
+        ],
+    )
+    box.key = uuid4().hex
+    queue.index(engine, box, 0)
+    assert queue.ingest(engine, box, cfg.resume_max_bytes)["processed"] == 2
+    with engine.connect() as conn:
+        summary = queue.browse(conn, box, {"page": 1})["summary"]
+        assert summary["total"] == 1 and summary["applications"] == 2
+
+
+def test_pg_delivery_unavailable(restored):
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from jobmitra.main import create_app
+
+    _, cfg = restored
+    key = uuid4().hex
+    cfg.unified_v12_operator_token = SecretStr(uuid4().hex)
+    cfg.gmail_inbox_users = SecretStr(
+        json.dumps(
+            {
+                "Sync user": {
+                    "sha256": hashlib.sha256(key.encode()).hexdigest(),
+                    "permissions": ["sync"],
+                }
+            }
+        )
+    )
+    with TestClient(create_app(cfg), base_url="https://testserver") as client:
+        client.headers.update({"X-Jobmitra-UI": "1"})
+        client.post(
+            "/api/v12/access", json={"token": cfg.unified_v12_operator_token.get_secret_value()}
+        )
+        assert client.post("/api/v12/intake/unlock", json={"key": key}).status_code == 200
+        assert client.post("/api/v12/intake/sync", json={"mode": "custom"}).status_code == 503
+        assert client.get("/api/v12/intake").status_code == 403
+        for area in ["candidates", "email", "jobs", "gmail-inbox"]:
+            response = client.get("/workspace-v12/" + area)
+            assert response.status_code == 200
+            assert "Gmail Inbox" in response.text and "8015" not in response.text
+            assert "Candidate Intake" not in response.text

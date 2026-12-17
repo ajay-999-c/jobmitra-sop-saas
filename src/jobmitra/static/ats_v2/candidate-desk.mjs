@@ -15,18 +15,6 @@ const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 export function installCandidateDesk(native,bridge){
  const root=bridge.root,$=id=>root.getElementById(id),apiBase='/api/v12/approved';
  const parsed=parsedResume(native,bridge);
- const tabs=root.querySelector('[aria-label="Candidate Desk sections"]');
- if(tabs){
-  const intake=document.createElement('a');
-  intake.className='tab';intake.textContent='Candidate Intake';
-  intake.href='/workspace-v12/candidates/intake';
-  intake.style.textDecoration='none';
-  native.intakeAccess=enabled=>{
-   if(enabled&&!intake.isConnected)tabs.append(intake);
-   if(!enabled)intake.remove();
-  };
-  native.intakeAccess(native.intakeEnabled);
- }
  let opener=null,previousOverflow=null,scrollY=0,historyNavigation=false;
  const style=document.createElement('style');style.textContent=`
  #detailPanel{min-height:0;max-height:calc(100dvh - var(--detail-offset,90px));overflow-y:auto!important;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-padding:14px}

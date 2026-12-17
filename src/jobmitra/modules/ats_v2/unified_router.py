@@ -42,10 +42,29 @@ api = APIRouter(prefix="/api/v12", route_class=AtsRoute, dependencies=[Depends(e
 def workspace(
     request: Request,
     engine: Store,
-    section: Literal["companies", "candidates", "jobs", "email", "employees"] = "jobs",
+    section: Literal[
+        "companies", "candidates", "jobs", "email", "employees", "gmail-inbox"
+    ] = "jobs",
 ):
     from jobmitra.core.pages import templates
 
+    settings = request.app.state.settings
+    inbox = bool(settings.candidate_intake_root and settings.v12_backend == "postgresql")
+    if section == "gmail-inbox":
+        if not inbox:
+            raise AtsError("Gmail Inbox is disabled.", 404)
+        return templates.TemplateResponse(
+            request=request,
+            name="v12/intake.html",
+            context={
+                "preview": settings.gmail_inbox_preview
+                and settings.unified_v12_local_direct_editing
+            },
+            headers={
+                "Content-Security-Policy": "default-src 'self'; img-src 'none'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            },
+        )
     name = "v12/approved.html"
     return templates.TemplateResponse(
         request=request,
@@ -54,6 +73,7 @@ def workspace(
             "base_template": "v12/base.html",
             "unified_v12": True,
             "workspace_section": section,
+            "gmail_inbox": inbox,
         },
         headers={
             "Cache-Control": "no-store",
@@ -88,9 +108,6 @@ def current_access(request: Request):
     try:
         role = access(request)
         result = {"editing": True, "role": role}
-        settings = request.app.state.settings
-        if settings.candidate_intake_root and settings.v12_backend == "postgresql":
-            result["candidate_intake"] = True
         if role == "OFFICE_LAN":
             from jobmitra.core.office_lan import OFFICE_ACTOR
 

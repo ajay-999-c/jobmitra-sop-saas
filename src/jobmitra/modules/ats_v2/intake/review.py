@@ -33,6 +33,7 @@ class Decision(profiles.Strict):
     revision: int = Field(ge=1)
     actor_name: str = Field(min_length=1, max_length=120, pattern=r"\S")
     confirmed: bool = False
+    release: bool | None = None
     candidate_id: int | None = None
     job_id: int | None = None
     attachment_id: int | None = None
@@ -98,9 +99,20 @@ def details(conn, box, aid, changes=None):
         [dict(item, id=aid, candidate_id=row["candidate_id"])],
         mailbox_key=box.key,
         details=True,
+        restricted=getattr(box, "restricted", False),
     )[0]
     snapshots = profiles.comparison_profiles(conn, [m["id"] for m in result["matches"]])
+    versions = {}
+    if snapshots:
+        for version in conn.execute(
+            text("""SELECT candidate_id,id,resume_kind,is_current,created_at
+            FROM candidate_resumes WHERE candidate_id=ANY(:ids) AND resume_kind='ORIGINAL'
+            ORDER BY id DESC"""),
+            {"ids": list(snapshots)},
+        ).mappings():
+            versions.setdefault(version["candidate_id"], []).append(dict(version))
     for match in result["matches"]:
+        match["versions"] = versions.get(match["id"], [])
         profile = snapshots[match["id"]]
         match["profile"] = {
             k: v
@@ -119,7 +131,7 @@ def details(conn, box, aid, changes=None):
         status=row["status"],
         candidate_id=row["candidate_id"],
         item={k: v for k, v in item.items() if k not in {"keys", "context"}},
-        message=box.message(row["gmail_id"]),
+        message=None if changes else box.message(row["gmail_id"]),
         comparison=result,
         jobs=matching.rank(item, matching.active(conn)),
         history=[dict(h) for h in history.mappings()],
@@ -231,7 +243,7 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
     if d.attachment_id:
         if item["multiple"] and item["suggested_file"] != d.attachment_id:
             raise AtsError("Choose the source resume for this review record.")
-        if d.candidate_id and action != "resume":
+        if d.candidate_id and action not in {"resume", "add", "talent", "next", "reject"}:
             raise AtsError("Save a new version separately for an existing candidate.")
         file = selected(item, d.attachment_id)
         existing = conn.execute(
@@ -289,11 +301,15 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 if prior[0] != fingerprint:
                     raise AtsError("Request ID was already used.", 409)
                 return prior[1]["result"]
-            if row["revision"] != d.revision or row["status"] in FINAL | {queue.FAILED}:
+            if row["revision"] != d.revision or row["status"] in FINAL | {queue.FAILED, "IMPORTED"}:
                 raise AtsError("This review changed or is complete. Reload before continuing.", 409)
             item = row["payload"]
             original_keys = set(item["keys"])
             correct(item, d)
+            if d.release is not None:
+                item["released"] = d.release
+            if d.category not in extraction.CATEGORIES[:4] or d.action == "non_candidate":
+                item["released"] = False
             comparison = matching.compare(
                 conn, [dict(item, id=aid, candidate_id=row["candidate_id"])], mailbox_key=box.key
             )[0]
@@ -329,6 +345,11 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
             audit = dict(
                 result=result,
                 gmail_id=row["gmail_id"],
+                channel="Gmail Inbox",
+                received=row["received"],
+                applied_role=item["fields"].get("applied_role"),
+                original_source=item["original"]["source"],
+                released=item.get("released", False),
                 job_id=jid,
                 changes=d.changes,
                 category=d.category,

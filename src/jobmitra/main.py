@@ -80,6 +80,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with listener(app, remote_policy):
                 yield
         finally:
+            importer = getattr(app.state,"inbox_sync",None)
+            if importer:
+                importer.stop.set()
+                if importer.worker:
+                    importer.worker.join(timeout=35)
             if ats_engine is not None:
                 ats_engine.dispose()
             app.state.engine.dispose()

@@ -21,13 +21,12 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
  },
  async loadAccess(){
   const access=await this.api('/api/v12/access');this.localDevelopment=!!access.local_development;this.officeLAN=!!access.office_lan;this.directAccess=this.localDevelopment||this.officeLAN;
-  this.intakeEnabled=!!access.candidate_intake;this.intakeAccess?.(this.intakeEnabled);
   if(this.directAccess)this.actor=access.actor_name;this.renderAccess();return access;
  },
  async authorize(){
   const access=await this.loadAccess();
   if(this.directAccess)return this.actor;
-  if(!access.editing){const token=prompt('Unlock workspace editing · operator or supervisor access key');if(!token)throw Error('Editing remains locked.');await this.api('/api/v12/access',{token},'POST');await this.loadAccess();}
+  if(!access.editing){const token=prompt('Unlock workspace editing · operator or supervisor access key');if(!token)throw Error('Editing remains locked.');await this.api('/api/v12/access',{token},'POST');}
   if(!this.actor){this.actor=(prompt('Recorded by · your declared name')||'').trim();if(!this.actor)throw Error('A declared actor name is required.');}
   this.renderAccess();
   return this.actor;
