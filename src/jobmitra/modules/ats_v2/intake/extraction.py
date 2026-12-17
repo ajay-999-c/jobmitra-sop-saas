@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import datetime
 from email.utils import parseaddr
 from pathlib import Path
 
@@ -37,6 +38,7 @@ LABELS = {
     "preferred location": "preferred_cities",
     "preferred locations": "preferred_cities",
     "designation": "job_title",
+    "current job title": "job_title",
     "current designation": "job_title",
     "current role": "job_title",
     "current company": "current_employer",
@@ -368,6 +370,21 @@ def applications(inbox, m, contacts, max_bytes):
         item.update(
             files=m["files"], suggested_file=f["id"] if f else None, multiple=len(texts) > 1
         )
+        item.update(imported=m.get("imported"), thread_id=m.get("thread_id"))
+        # Only preserve an explicitly labelled portal instant with an unambiguous offset.
+        if portal(m["sender"]) and len(texts) <= 1 and "Forwarded message" not in signals:
+            match = re.search(
+                r"(?im)^\s*(?:applied (?:on|at)|application (?:time|date))\s*:\s*"
+                r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d))\s*$",
+                m["body"][:2000],
+            )
+            if match:
+                try:
+                    instant = int(datetime.fromisoformat(match[1]).timestamp() * 1000)
+                    if 0 < instant <= m["received"]:
+                        item["portal_application"] = dict(received=instant, source=source)
+                except (ValueError, OverflowError, OSError):
+                    pass
         item["original"] = dict(category=category, source=source)
         for key, value, where, confidence in (
             ("source", source, "Classification rules", "medium" if source != "Unknown" else "low"),

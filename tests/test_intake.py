@@ -836,3 +836,198 @@ def test_pg_delivery_unavailable(restored):
             assert response.status_code == 200
             assert "Gmail Inbox" in response.text and "8015" not in response.text
             assert "Candidate Intake" not in response.text
+
+
+def test_pg_atomic_many_replay_and_registration_dates(restored, monkeypatch):
+    from datetime import datetime
+
+    engine, cfg = restored
+    email = uuid4().hex + "@example.test"
+    load, save = batch(
+        restored,
+        [message(sender=email, files=[docx("Alex Example", email)], received=1797105600000)],
+    )
+    first = load(0)
+    ids = [j["id"] for j in first["jobs"][:3]]
+    assert len(ids) == 3
+    changes = dict(applied_role="Accounts Executive", job_title="Bookkeeper")
+    request = decision(first, "add", job_ids=ids, attachment_id=1, changes=changes)
+    key = uuid4()
+    associate = review.jobs.associate
+
+    def fail(conn, jid, cid):
+        if jid == ids[-1]:
+            raise RuntimeError("third membership")
+        return associate(conn, jid, cid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review.jobs, "associate", fail)
+        with pytest.raises(RuntimeError, match="third"):
+            save(0, request, key)
+    with engine.connect() as c:
+        assert not c.scalar(
+            text("SELECT id FROM candidates WHERE email_normalized=:e"), {"e": email}
+        )
+    assert not load(0)["history"]
+    assert not any(p.is_file() for p in cfg.ats_v2_resume_storage_root.rglob("*"))
+    for invalid in [[*ids, ids[0]], [*ids, 9999999999]]:
+        with pytest.raises(AtsError):
+            save(0, decision(first, "add", job_ids=invalid))
+    result = save(0, request, key)
+    assert result == save(0, request, key)
+    assert len({j["membership_id"] for j in result["jobs"]}) == 3
+    with pytest.raises(AtsError):
+        save(0, request)
+    box = Inbox(cfg.candidate_intake_root)
+    with engine.connect() as c:
+        cid = result["candidate_id"]
+        box.key = c.scalar(
+            text("SELECT mailbox_key FROM candidate_intake WHERE id=:id"), {"id": result["id"]}
+        )
+        for table, n in [("jd_candidates", 3), ("candidate_resumes", 1)]:
+            assert (
+                c.scalar(text(f"SELECT count(*) FROM {table} WHERE candidate_id=:c"), {"c": cid})
+                == n
+            )
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM candidates WHERE email_normalized=:e"), {"e": email}
+            )
+            == 1
+        )
+    queue.index(engine, box, 0)
+    assert queue.ingest(engine, box, cfg.resume_max_bytes)["processed"] == 0
+    detail = load(0)
+    assert detail["item"]["received"] == 1797105599999
+    assert datetime.fromisoformat(detail["registered"]).timestamp() * 1000 > 1797105600000
+    assert detail["item"]["job_ids"] == ids and len(detail["history"]) == 1
+    assert detail["history"][0]["jobs"] == result["jobs"]
+    assert all(detail["item"]["fields"][k] == v for k, v in changes.items())
+
+
+def test_pg_reject_many_and_held_queue(restored):
+    emails = [uuid4().hex + "@example.test" for _ in range(2)]
+    load, save = batch(
+        restored, [message(sender=emails[0]), message(sender=emails[1], gmail_id="b")]
+    )
+    save(0, decision(load(0), "hold"))
+    held = load(0)
+    ids = [j["id"] for j in held["jobs"][:2]]
+    result = save(0, decision(held, "reject", job_ids=ids))
+    assert len(result["jobs"]) == 2 and all(not j["membership_id"] for j in result["jobs"])
+    engine, cfg = restored
+    box = Inbox(cfg.candidate_intake_root)
+    with engine.connect() as c:
+        assert not c.scalar(
+            text("SELECT id FROM jd_candidates WHERE candidate_id=:c"),
+            {"c": result["candidate_id"]},
+        )
+        box.key = c.scalar(
+            text("SELECT mailbox_key FROM candidate_intake WHERE id=:id"), {"id": result["id"]}
+        )
+        page = queue.browse(
+            c, box, dict(page=1, tab="all", advance=f"{held['item']['received']},{held['id']}")
+        )
+        assert page["summary"]["rejected"] == 1 and page["summary"]["pending"] == 1
+        assert page["next_id"] == load(1)["id"]
+
+
+def test_parse_once_and_portal_timestamp(tmp_path, monkeypatch):
+    box = fixture(tmp_path.resolve(), [message(files=[docx("Alex Example", "alex@example.test")])])
+    file = box.message("a")["files"][0]
+    result = document.parse(box, "a", file, 1000000)
+    assert result[0] == "RESUME"
+    monkeypatch.setattr(document.subprocess, "run", lambda *a, **k: pytest.fail("reparsed"))
+    assert document.parse(box, "a", file, 1000000) == result
+    item = draft(
+        message(
+            sender="alerts@foundit.in",
+            subject="Alex applied | Sales | Sales position",
+            body="Applied on: 2026-01-01T00:00:00+05:30",
+        )
+    )
+    assert item["portal_application"] == dict(received=1767205800000, source="Foundit")
+
+
+def test_pg_receipt_recovery_across_storage_failure(restored, monkeypatch):
+    from test_inbox_sync import END, Fake, header, msg
+
+    from jobmitra.modules.ats_v2.intake.inbound import sync
+    from jobmitra.modules.ats_v2.intake.inbound.config import Settings, atomic
+
+    engine, cfg = restored
+    root = cfg.candidate_intake_root
+    folder = root.parent / "private" / "gmail_inbox"
+    settings = Settings(folder / "credentials.json", folder / "token.json", root)
+    fake = Fake()
+    fake.mailbox = uuid4().hex + "@example.test"
+    atomic(settings.binding, {"mailbox": fake.mailbox})
+    fake.items = {"g": msg("g", END - 100)}
+    fake.items["g"]["payload"]["headers"] = [
+        header("From", f"Taylor Example <{fake.mailbox}>"),
+        header("Subject", "Application for Analyst"),
+    ]
+    monkeypatch.setattr(sync, "now", lambda: END)
+    worker = sync.Sync(settings, lambda _: fake)
+
+    def outage(stop):
+        raise OSError("temporary unavailable")
+
+    worker.start(background=False, actor="Test reviewer", reconcile=outage)
+    assert worker.status()["last"] == END and worker.error
+    box = Inbox(root)
+
+    def ingest(stop):
+        queue.ingest(engine, box, cfg.resume_max_bytes)
+
+    worker = sync.Sync(settings, lambda _: fake)
+    worker.start(background=False, reconcile=ingest)
+    assert not worker.error
+    with engine.connect() as conn:
+        rows = queue.browse(conn, box, dict(page=1))["items"]
+        assert len(rows) == 1
+        saved = review.details(conn, box, rows[0]["id"])
+    assert saved["item"]["imported"] == END
+    assert saved["item"]["received"] == END - 100
+    assert saved["item"]["thread_id"] == "one"
+    decision_result = review.decide(
+        engine, box, cfg, saved["id"], decision(saved), "LOCAL_DEVELOPMENT", uuid4()
+    )
+    worker.start(
+        "custom",
+        background=False,
+        from_date="2027-01-14",
+        to_date="2027-01-15",
+        to_time="13:30",
+        reconcile=ingest,
+    )
+    assert not worker.error and worker.status()["run"]["duplicates"] == 1
+    with engine.connect() as conn:
+        again = review.details(conn, box, saved["id"])
+    assert again["candidate_id"] == decision_result["candidate_id"] and len(again["history"]) == 1
+
+
+def test_pg_paged_advance_and_summary_only(restored, monkeypatch):
+    engine, cfg = restored
+    box = fixture(
+        cfg.candidate_intake_root,
+        [message(gmail_id=str(i), sender=uuid4().hex + "@example.test") for i in range(26)],
+    )
+    box.key = uuid4().hex
+    while queue.ingest(engine, box, cfg.resume_max_bytes)["more"]:
+        pass
+    monkeypatch.setattr(box, "message", lambda *args: pytest.fail("body in list"))
+    monkeypatch.setattr(matching, "active", lambda *args: pytest.fail("rank in list"))
+    with engine.connect() as conn:
+        first = queue.browse(conn, box, dict(page=1, tab="pending"))
+        assert len(first["items"]) == 25 and first["summary"]["pending"] == 26
+        last = first["items"][-1]
+        nextpage = queue.browse(
+            conn, box, dict(page=1, tab="pending", advance=f"{last['received']},{last['id']}")
+        )
+        assert nextpage["page"] == 2 and nextpage["next_id"] == nextpage["items"][0]["id"]
+        end = nextpage["items"][0]
+        wrap = queue.browse(
+            conn, box, dict(page=2, tab="pending", advance=f"{end['received']},{end['id']}")
+        )
+        assert wrap["page"] == 1 and wrap["next_id"] == first["items"][0]["id"]

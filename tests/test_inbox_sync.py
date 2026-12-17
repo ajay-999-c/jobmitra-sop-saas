@@ -395,10 +395,9 @@ def test_office_and_text_formats():
 
 def test_since_unbounded_weekend_and_exact_batch_edges(env):
     _, fake, clock = env
-    with pytest.raises(Problem, match="checkpoint"):
-        run(env, "since")
-    assert not fake.ranges
-    run(env)
+    result = run(env, "since")
+    assert fake.ranges == [(END - 24 * H, END)]
+    assert result["last"] == END
     clock[0] += 66 * H
     edge = END + 24 * H
     fake.items = {
@@ -572,3 +571,30 @@ def test_ist_validation_without_google(env):
         with pytest.raises(Problem):
             worker.start("custom", background=False, **fields)
     assert not fake.ranges
+
+
+def test_default_actor_and_interrupted_first_window(env, monkeypatch):
+    settings, fake, clock = env
+    worker = sync.Sync(settings, lambda _: fake)
+    with monkeypatch.context() as patch:
+        patch.setattr(fake, "pages", MagicMock(side_effect=OSError()))
+        worker.start(background=False, actor="Reviewer")
+    assert worker.status()["last"] is None
+    clock[0] += 66 * H
+    result = run(env, "since", actor="Reviewer")
+    assert result["run"]["start"] == END - 24 * H
+    assert result["run"]["actor"] == "Reviewer"
+    assert result["last"] == clock[0]
+
+
+def test_two_overlapping_windows_150_unique(env):
+    _, fake, _ = env
+    base = 1767205800000
+    for i in range(150):
+        day = 0 if i < 30 else 1 if i < 100 else 3
+        fake.items[str(i)] = msg(str(i), base + day * 24 * H + i)
+    first = run(env, "custom", from_date="2026-01-01", to_date="2026-01-03")
+    second = run(env, "custom", from_date="2026-01-02", to_date="2026-01-04")
+    assert first["run"]["added"] == 100
+    assert [second["run"][k] for k in ("retrieved", "duplicates", "added")] == [120, 70, 50]
+    assert len(rows(env)) == 150 and second["last"] is None

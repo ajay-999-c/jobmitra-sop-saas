@@ -48,9 +48,9 @@ def header(m):
     }
 
 
-def index(engine, box, after):
+def index(engine, box, after, *, repair=False):
     """Project headers only. Backfill existing queue rows without changing review state."""
-    if not after:
+    if not after and not repair:
         with engine.connect() as conn:
             after = conn.scalar(
                 text("""SELECT COALESCE(min(local_id) FILTER
@@ -272,11 +272,14 @@ def browse(conn, box, filters):
         'RESUME_UPDATE','CANDIDATE_FOLLOW_UP') AND status<>'NOT_A_CANDIDATE')"""
     tabs = {
         "total": "TRUE",
+        "all": "TRUE",
+        "rejected": "status IN ('REJECTED_FOR_JD','NOT_A_CANDIDATE')",
+        "others": "NOT " + candidate + " AND status<>'NOT_A_CANDIDATE'",
         "applications": candidate,
         "new": candidate + " AND duplicate='NEW_CANDIDATE'",
         "existing": candidate + " AND duplicate='EXISTING_CANDIDATE'",
         "possible": candidate + " AND duplicate IN ('POSSIBLE_DUPLICATE','CONFLICTING_IDENTITY')",
-        "pending": "status IN ('PENDING_REVIEW','DUPLICATE_REVIEW')",
+        "pending": candidate + " AND status IN ('PENDING_REVIEW','DUPLICATE_REVIEW','ON_HOLD')",
         "processed": "status IN ('ADDED_TO_JD','SAVED_TO_DATABASE',"
         "'REJECTED_FOR_JD','NOT_A_CANDIDATE')",
         "held": "status='ON_HOLD'",
@@ -327,6 +330,8 @@ def browse(conn, box, filters):
             except ValueError:
                 raise AtsError("Enter experience in years.") from None
             clauses.append(f"CAST(payload->'fields'->>'experience_years' AS float) {op} :{name}")
+    if "from_date" in params and "to_date" in params and params["from_date"] >= params["to_date"]:
+        raise AtsError("Check the received date range.")
     if value := filters.get("resume"):
         clauses.append(
             "payload->>'suggested_file' IS " + ("NOT " if value == "yes" else "") + "NULL"
@@ -351,6 +356,10 @@ def browse(conn, box, filters):
         clauses.remove("(payload->>'source') = :source")
         clauses.append("payload->>'source' IN ('Other Job Portals','Apna')")
         params.pop("source")
+    if kind := filters.get("kind"):
+        if kind not in tabs:
+            raise AtsError("Unknown inbox filter.")
+        clauses.append(tabs[kind])
     # One message may generate multiple application rows (separate resumes).
     sums = ", ".join(
         ("count(DISTINCT gmail_id)" if name == "total" else "count(*)")
@@ -366,33 +375,54 @@ def browse(conn, box, filters):
     )
     clauses.append(tabs.get(filters.get("tab"), "TRUE"))
     where = " AND ".join(clauses)
-    total = conn.scalar(text("SELECT count(*) FROM candidate_intake WHERE " + where), params)
+    tab = filters.get("tab")
+    total = summary.get(tab, summary["all"]) if tab != "total" else summary["all"]
+    # Find the next pending application across page boundaries without loading
+    # intermediate pages. Order wraps once, within the same filtered result.
+    page = filters["page"]
+    next_id = None
+    if filters.get("advance"):
+        try:
+            received, aid = map(int, filters["advance"].split(","))
+        except ValueError:
+            raise AtsError("Check the review cursor.") from None
+        cursor = conn.execute(
+            text(
+                "SELECT id,received FROM candidate_intake WHERE "
+                + where
+                + " AND "
+                + tabs["pending"]
+                + " ORDER BY ((received,id) < (:received,:id)) DESC,received DESC,id DESC LIMIT 1"
+            ),
+            {**params, "received": received, "id": aid},
+        ).first()
+        if cursor:
+            next_id = cursor.id
+            offset = conn.scalar(
+                text(
+                    "SELECT count(*) FROM candidate_intake WHERE "
+                    + where
+                    + " AND (received,id) > (:received,:id)"
+                ),
+                {**params, "received": cursor.received, "id": next_id},
+            )
+            page = offset // 25 + 1
+    page = min(page, max(1, (total + 24) // 25))
     rows = conn.execute(
         text(
             """SELECT id,received,status,reviewer,duplicate,revision,
         payload->'header' AS header,
         payload->>'source' AS source,payload->>'category' AS category,
-        payload->'fields' AS fields,payload->>'suggested_file' AS resume,
-        payload->'files' AS files,payload->'suggested_file' AS suggested_file,
-        payload->>'context' AS context FROM candidate_intake WHERE """
+        jsonb_build_object('full_name',payload->'fields'->'full_name',
+        'current_city',payload->'fields'->'current_city',
+        'applied_role',payload->'fields'->'applied_role') AS fields,
+        payload->>'suggested_file' AS resume,
+        COALESCE(jsonb_array_length(payload->'job_ids'),CASE WHEN job_id IS NULL THEN 0 ELSE 1 END)
+        AS job_count FROM candidate_intake WHERE """
             + where
             + " ORDER BY received DESC,id DESC LIMIT 25 OFFSET :offset"
         ),
-        {**params, "offset": (filters["page"] - 1) * 25},
+        {**params, "offset": (page - 1) * 25},
     )
     items = [dict(r) for r in rows.mappings()]
-    jds = matching.active(conn)
-    pending = [r for r in items if r["status"] in {PENDING, DUP, "ON_HOLD"}]
-    if pending:
-        checks = matching.compare(
-            conn, pending, mailbox_key=box.key, restricted=getattr(box, "restricted", False)
-        )
-        for item, check in zip(pending, checks, strict=True):
-            item["duplicate"] = check["status"]
-    for item in items:
-        item.pop("files")
-        item.pop("suggested_file")
-        top = matching.top(item, jds)
-        item["best"] = top[0] if top else None
-        del item["context"]
-    return dict(total=total, summary=summary, items=items)
+    return dict(total=total, summary=summary, items=items, page=page, next_id=next_id)

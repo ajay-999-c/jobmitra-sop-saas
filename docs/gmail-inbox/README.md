@@ -1,5 +1,9 @@
 # Gmail Inbox in Jobmitra V12
 
+**[Current review workflow, two sync modes, deployment and test results](optimization.md)**
+
+The sections below document the original integration at `13b272c`. The current workflow report supersedes its UI and synchronization instructions.
+
 Verified locally on 17 December 2026. This supersedes the Candidate Desk navigation and activation instructions in the Phase 2 report. The separate `feature/gmail-inbox` worktree starts from Phase 2 commit `c301f00c76162f49cad665b53103a43a2c185a98`. The standalone importer at `4eae77d` and its working changes were preserved.
 
 [Inbox](inbox.png) · [Three-panel review](review.png) · [Identity comparison](duplicate.png) · [Openings](jobs.png) · [Sync history](history.png). Screenshots show synthetic data only.

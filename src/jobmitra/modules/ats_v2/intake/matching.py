@@ -7,7 +7,7 @@ from functools import lru_cache
 
 from sqlalchemy import text
 
-from .. import candidates, jobs, unified
+from .. import candidates, unified
 from .extraction import CATEGORIES, RULES
 
 
@@ -39,7 +39,9 @@ def active(conn):
     # Only immutable projections are cached. Closure and any changed scoring
     # inputs take effect on the next request without TTL or polling.
     rows = conn.execute(
-        text("""SELECT j.*,c.company_name FROM job_descriptions j JOIN companies c
+        text("""SELECT j.id,j.jd_code,j.title,c.company_name,j.location,j.skills_json,
+        j.experience_min,j.experience_max,j.salary_min_inr,j.salary_max_inr,
+        j.salary_period,j.salary_basis,j.qualification FROM job_descriptions j JOIN companies c
         ON j.company_id=c.id WHERE j.status='ACTIVE' AND c.is_active=1 ORDER BY j.id""")
     ).mappings()
     keys = (
@@ -59,7 +61,7 @@ def active(conn):
     )
     result = []
     for row in rows:
-        job = jobs.job_record(row)
+        job = dict(row, skills=json.loads(row["skills_json"] or "[]"))
         result.append(compile_job(json.dumps({k: job[k] for k in keys}, default=str)))
     return result
 
@@ -83,6 +85,11 @@ def score(item, j):
         )
     else:
         role_score = None
+    current = words(f.get("job_title"))
+    if current:
+        related = aliases(current, "roles") == aliases(title, "roles")
+        overlap = len(set(current.split()) & set(title.split())) / max(1, len(set(title.split())))
+        role_score = max(role_score or 0, 0.7 if related else 0.45 * overlap)
     required = j["required"]
     have = {aliases(s, "skills") for s in f.get("skills", [])}
     matched = [n for k, n in required.items() if k in have]
@@ -221,7 +228,7 @@ def compare(conn, items, *, mailbox_key=None, history=True, details=False, restr
             raise ValueError("Intake history requires a mailbox")
         previous = (
             conn.execute(
-                text("""SELECT id,status,candidate_id,payload->'keys' AS identifiers
+                text("""SELECT id,status,candidate_id,received,payload->'keys' AS identifiers
             FROM candidate_intake WHERE mailbox_key=:mailbox
             AND payload->'keys' ?| CAST(:keys AS text[])
             AND status<>'NOT_A_CANDIDATE'
@@ -262,7 +269,14 @@ def compare(conn, items, *, mailbox_key=None, history=True, details=False, restr
             overlap = lookup.keys() & set(old["identifiers"])
             if old["id"] != item.get("id") and overlap:
                 reasons = sorted({lookup[k] for k in overlap})
-                prior.append(dict(id=old["id"], status=old["status"], reasons=reasons))
+                prior.append(
+                    dict(
+                        id=old["id"],
+                        status=old["status"],
+                        received=old["received"],
+                        reasons=reasons,
+                    )
+                )
                 if old["candidate_id"]:
                     matched.setdefault(old["candidate_id"], set()).add("previous application")
         if item.get("candidate_id"):

@@ -15,7 +15,7 @@ processing = Lock()
 
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["last24", "since", "custom", "retry", "rerun"] = "last24"
+    mode: Literal["since", "custom", "retry", "rerun"] = "since"
     from_date: str | None = None
     to_date: str | None = None
     from_time: str = "00:00"
@@ -69,7 +69,33 @@ def run(request, user, *, selection=None, page=None):
                 raise AtsError("Ask the mailbox administrator to renew authorization.", 409)
             if status["busy"]:
                 raise AtsError("Sync already running.", 409)
-            importer.start(selection.mode, **selection.model_dump(exclude={"mode"}))
+            from . import queue
+            from .source import Inbox
+
+            engine = request.app.state.ats_v2_engine
+            limit = request.app.state.settings.resume_max_bytes
+
+            def reconcile(stop):
+                # A sync-only operator triggers processing but never receives message data.
+                with processing:
+                    box = Inbox(importer.settings.data)
+                    failed = 0
+                    while not stop.is_set():
+                        result = queue.ingest(engine, box, limit)
+                        failed += result["failed"]
+                        if not result["more"] or not result["processed"]:
+                            break
+                    if failed:
+                        importer.error = (
+                            "Some messages need attention. Filter by Processing failed to retry."
+                        )
+
+            importer.start(
+                selection.mode,
+                actor=user.name,
+                reconcile=reconcile,
+                **selection.model_dump(exclude={"mode"}),
+            )
             return {"started": True}
         if "sync" not in user.rights:
             return {k: status[k] for k in ("authorized", "busy", "last", "mailbox")}

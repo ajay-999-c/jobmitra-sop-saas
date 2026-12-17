@@ -40,9 +40,7 @@ def bounds(kind, last, now, fields, verify_hours):
     if last is not None and last > now:
         raise Problem("System clock is behind the last successful sync. Check the clock.")
     if kind == "since":
-        if last is None:
-            raise Problem("Run Last 24 Hours first to establish a regular checkpoint.")
-        return last, now
+        return last if last is not None else now - DAY, now
     if kind == "last24":
         return now - DAY, now
     if kind == "verify":

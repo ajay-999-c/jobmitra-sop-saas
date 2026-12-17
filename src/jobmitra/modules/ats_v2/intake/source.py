@@ -93,11 +93,31 @@ class Inbox:
                 )
             ]
 
+    def metadata(self, mid):
+        # Older projected rows predate import tracking. Backfill from the
+        # authoritative receipt on review without reading the body again.
+        with self.db() as db:
+            if not any(r[1] == "imported" for r in db.execute("PRAGMA table_info(gmail_messages)")):
+                return {}
+            row = db.execute(
+                """SELECT imported, thread_id FROM gmail_messages
+                            WHERE mailbox=? AND gmail_id=?""",
+                (self.mailbox, mid),
+            ).fetchone()
+            return dict(row) if row else {}
+
     def message(self, mid):
         with self.db() as db:
+            imported = (
+                "imported"
+                if any(
+                    col[1] == "imported" for col in db.execute("PRAGMA table_info(gmail_messages)")
+                )
+                else "NULL AS imported"
+            )
             m = db.execute(
-                """SELECT id,gmail_id,subject,sender,sender_name,reply_to,received,
-                thread_id,message_id,body_path,html_path FROM gmail_messages
+                f"""SELECT id,gmail_id,subject,sender,sender_name,reply_to,received,
+                thread_id,message_id,body_path,html_path,{imported} FROM gmail_messages
                 WHERE mailbox=? AND gmail_id=?""",
                 (self.mailbox, mid),
             ).fetchone()

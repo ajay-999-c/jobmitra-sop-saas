@@ -36,6 +36,8 @@ class Decision(profiles.Strict):
     release: bool | None = None
     candidate_id: int | None = None
     job_id: int | None = None
+    job_ids: list[int] = Field(default_factory=list, max_length=100)
+    confirm_updates: bool = False
     attachment_id: int | None = None
     profile_revision: str | None = None
     category: str
@@ -120,8 +122,17 @@ def details(conn, box, aid, changes=None):
             if k in extraction.FIELDS or k in {"candidate_code", "is_active"}
         }
         match["revision"] = profile["revision"]
+    ranked = (
+        matching.rank(item, matching.active(conn))
+        if (item["category"] in extraction.CATEGORIES[:4] and row["status"] not in FINAL)
+        else []
+    )
+    if changes:
+        return dict(id=aid, candidate_id=row["candidate_id"], comparison=result, jobs=ranked)
     history = conn.execute(
-        text("""SELECT actor,recorded,action,details->>'job_id' AS job_id
+        text("""SELECT actor,recorded,action,details->>'job_id' AS job_id,
+        details->'jobs' AS jobs,details->>'previous_status' AS previous_status,
+        details->'result'->>'status' AS status
         FROM intake_decisions WHERE application_id=:id ORDER BY revision DESC"""),
         {"id": aid},
     )
@@ -130,10 +141,15 @@ def details(conn, box, aid, changes=None):
         revision=row["revision"],
         status=row["status"],
         candidate_id=row["candidate_id"],
+        registered=conn.scalar(
+            text("SELECT created_at FROM candidates WHERE id=:id"), {"id": row["candidate_id"]}
+        )
+        if row["candidate_id"]
+        else None,
         item={k: v for k, v in item.items() if k not in {"keys", "context"}},
-        message=None if changes else box.message(row["gmail_id"]),
+        message=box.message(row["gmail_id"]),
         comparison=result,
-        jobs=matching.rank(item, matching.active(conn)),
+        jobs=ranked,
         history=[dict(h) for h in history.mappings()],
     )
 
@@ -147,6 +163,9 @@ def selected(item, attachment_id):
 
 def business(conn, engine, row, item, d, key, role, box, settings, paths, comparison):
     action = d.action
+    chosen = d.job_ids or ([d.job_id] if d.job_id else [])
+    if (d.job_ids and d.job_id is not None) or len(set(chosen)) != len(chosen):
+        raise AtsError("Select each JD only once.")
     cid = row["candidate_id"]
     if action in EXCLUDE:
         if cid and action == "non_candidate":
@@ -155,6 +174,7 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
             {"hold": "ON_HOLD", "draft": row["status"], "non_candidate": "NOT_A_CANDIDATE"}[action],
             cid,
             None,
+            [],
         )
     if not d.confirmed:
         raise AtsError("Confirm this decision before saving.")
@@ -164,17 +184,34 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
         raise AtsError("Keep the previously linked candidate.", 409)
     if action in ("link", "update", "resume") and not d.candidate_id:
         raise AtsError("Choose an existing candidate first.")
+    outcomes = []
     if action in ("add", "reject"):
-        if not d.job_id:
+        if not chosen:
             raise AtsError("Choose an active JD.")
-        job = conn.execute(
-            text("""SELECT j.id FROM job_descriptions j JOIN companies c
-          ON c.id=j.company_id WHERE j.id=:j AND j.status='ACTIVE' AND c.is_active=1
-          FOR UPDATE OF j,c"""),
-            {"j": d.job_id},
-        ).first()
-        if not job:
-            raise AtsError("JD is no longer active. Reload suggestions.", 409)
+        active = dict(
+            conn.execute(
+                text("""
+            SELECT j.id,j.jd_code FROM job_descriptions j JOIN companies c ON c.id=j.company_id
+            WHERE j.id=ANY(:ids) AND j.status='ACTIVE' AND c.is_active=1
+            ORDER BY j.id FOR UPDATE OF j,c"""),
+                {"ids": chosen},
+            ).all()
+        )
+        missing = [str(j) for j in chosen if j not in active]
+        if missing:
+            raise AtsError("JD no longer active. Review selection #" + ", #".join(missing), 409)
+        if d.candidate_id:
+            members = conn.scalars(
+                text("""SELECT job_id FROM jd_candidates
+              WHERE candidate_id=:cid AND job_id=ANY(:ids)"""),
+                {"cid": d.candidate_id, "ids": chosen},
+            ).all()
+            if members:
+                raise AtsError("Already Added · " + ", ".join(active[j] for j in members), 409)
+            if action == "add":
+                unified.require_available(conn, d.candidate_id)
+    elif chosen:
+        raise AtsError("Choose Save & Add to JD for the selected jobs.")
     if (
         comparison["status"] in ("POSSIBLE_DUPLICATE", "CONFLICTING_IDENTITY")
         or any(
@@ -200,7 +237,9 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
             raise AtsError("An exact identity match exists. Resolve it before linking.", 409)
         if profiles._state(conn, cid)["revision"] != d.profile_revision:
             raise AtsError("Candidate profile changed. Reload before saving.", 409)
-        if action == "update":
+        if action == "update" or d.approved:
+            if action != "update" and not d.confirm_updates:
+                raise AtsError("Confirm individual profile changes before saving.")
             if not d.approved or not set(d.approved) <= core.keys():
                 raise AtsError("Select specific profile fields to update.")
             changes = {k: core[k] for k in d.approved}
@@ -215,6 +254,8 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
             )
             profiles.save(engine, cid, review, role, connection=conn)
     else:
+        if d.approved:
+            raise AtsError("Choose a profile before approving updates.")
         if comparison["status"] in ("EXISTING_CANDIDATE", "CONFLICTING_IDENTITY"):
             raise AtsError("Link or resolve the existing candidate before registering.", 409)
         if "notice_days" in core and not d.notice_verified:
@@ -274,17 +315,20 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
             finally:
                 request_receipts.request_key.reset(token)
     state = "SAVED_TO_DATABASE"
-    if action == "add":
-        unified.require_available(conn, cid)
-        token = request_receipts.set_key(str(uuid5(key, "pool")))
-        try:
-            jobs.associate(conn, d.job_id, cid)
-        finally:
-            request_receipts.request_key.reset(token)
-        state = "ADDED_TO_JD"
-    elif action == "reject":
-        state = "REJECTED_FOR_JD"
-    return state, cid, resume_id
+    if action in ("add", "reject"):
+        state = "ADDED_TO_JD" if action == "add" else "REJECTED_FOR_JD"
+        for jid in chosen:
+            membership = None
+            if action == "add":
+                token = request_receipts.set_key(str(uuid5(key, f"pool:{jid}")))
+                try:
+                    membership = jobs.associate(conn, jid, cid)["id"]
+                finally:
+                    request_receipts.request_key.reset(token)
+            outcomes.append(
+                dict(job_id=jid, jd_code=active[jid], membership_id=membership, status=state)
+            )
+    return state, cid, resume_id, outcomes
 
 
 def decide(engine, box, settings, aid, d, role, key: UUID):
@@ -304,6 +348,10 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
             if row["revision"] != d.revision or row["status"] in FINAL | {queue.FAILED, "IMPORTED"}:
                 raise AtsError("This review changed or is complete. Reload before continuing.", 409)
             item = row["payload"]
+            if item.get("completed"):
+                raise AtsError("This application has already been completed.", 409)
+            if "imported" not in item:
+                item.update(box.metadata(row["gmail_id"]))
             original_keys = set(item["keys"])
             correct(item, d)
             if d.release is not None:
@@ -313,20 +361,32 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
             comparison = matching.compare(
                 conn, [dict(item, id=aid, candidate_id=row["candidate_id"])], mailbox_key=box.key
             )[0]
-            state, cid, rid = business(
+            state, cid, rid, outcomes = business(
                 conn, engine, row, item, d, key, role, box, settings, paths, comparison
             )
             if d.action in {"hold", "draft"}:
                 item["draft"] = dict(
-                    job_id=d.job_id, resolution=d.resolution, attachment_id=d.attachment_id
+                    job_id=d.job_id,
+                    job_ids=d.job_ids,
+                    resolution=d.resolution,
+                    attachment_id=d.attachment_id,
                 )
             else:
                 item.pop("draft", None)
+                if d.action in {"talent", "add", "next", "reject", "non_candidate"}:
+                    item["completed"] = True
+                item["job_ids"] = [j["job_id"] for j in outcomes]
+                item["resume_id"] = rid or item.get("resume_id")
             result = dict(
-                id=aid, revision=d.revision + 1, candidate_id=cid, status=state, resume_id=rid
+                id=aid,
+                revision=d.revision + 1,
+                candidate_id=cid,
+                status=state,
+                resume_id=rid,
+                jobs=outcomes,
             )
             suggestions = matching.top(item, matching.active(conn))
-            jid = d.job_id if d.action in {"add", "reject"} else None
+            jid = outcomes[0]["job_id"] if outcomes else None
             conn.execute(
                 text("""UPDATE candidate_intake SET revision=revision+1,reviewer=:actor,
                 status=:status,candidate_id=:candidate_id,job_id=:job,updated_at=now(),
@@ -344,6 +404,10 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
             queue.refresh_related(conn, box, original_keys.union(item["keys"]), {aid})
             audit = dict(
                 result=result,
+                jobs=outcomes,
+                previous_status=row["status"],
+                imported=item.get("imported"),
+                job_title=item["fields"].get("job_title"),
                 gmail_id=row["gmail_id"],
                 channel="Gmail Inbox",
                 received=row["received"],

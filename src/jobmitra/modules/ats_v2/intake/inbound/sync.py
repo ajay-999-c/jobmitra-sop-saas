@@ -66,17 +66,29 @@ class Sync:
                 ).fetchone()
                 if not old or old["kind"] not in RANGED or old["end"] > started:
                     raise Problem("This range cannot be rerun.")
-                return mailbox, old["kind"], old["start"], old["end"]
+                # A historical rerun repairs its stored interval only.
+                # The regular cursor is advanced by a fresh since request.
+                return mailbox, "custom", old["start"], old["end"]
             start, end = bounds(kind, last, started, fields, self.settings.hours)
+            if kind == "since" and last is None:
+                # A failed first run has no checkpoint. Preserve its original lower bound.
+                earlier = db.execute(
+                    """SELECT min(start) FROM gmail_sync_runs
+                    WHERE mailbox=? AND kind IN ('since','last24','sync')
+                    AND status IN ('partial','running','interrupted')""",
+                    (mailbox,),
+                ).fetchone()[0]
+                if earlier is not None:
+                    start = min(start, earlier)
             return mailbox, kind, start, end
 
-    def start(self, kind="last24", *, background=True, **fields):
+    def start(self, kind="since", *, background=True, actor=None, reconcile=None, **fields):
         if not self.lock.acquire(blocking=False):
             raise Problem("Sync is already running.")
         self.error = self.progress = None
         try:
             started = now()
-            args = (*self.plan(kind, fields, started), started)
+            args = (*self.plan(kind, fields, started), started, actor, reconcile)
             if background:
                 self.worker = Thread(target=self.run, args=args, daemon=False)
                 self.worker.start()
@@ -86,7 +98,7 @@ class Sync:
             raise
         self.run(*args)
 
-    def run(self, mailbox, kind, start, end, started):
+    def run(self, mailbox, kind, start, end, started, actor, reconcile):
         try:
             with self.settings.exclusive(), store.connect(self.settings) as db:
                 recover(db)
@@ -94,6 +106,11 @@ class Sync:
                 last = checkpoint(db, mailbox)
                 gap = last if kind == "last24" and last is not None and last < start else None
                 with db:
+                    # Upgrade on a deliberate sync only. Earlier versions insert by column name.
+                    if not any(
+                        r[1] == "actor" for r in db.execute("PRAGMA table_info(gmail_sync_runs)")
+                    ):
+                        db.execute("ALTER TABLE gmail_sync_runs ADD COLUMN actor TEXT")
                     run = store.insert(
                         db,
                         "gmail_sync_runs",
@@ -104,6 +121,7 @@ class Sync:
                             start=start,
                             end=end,
                             gap_start=gap,
+                            actor=actor,
                         ),
                     )
                 try:
@@ -139,7 +157,9 @@ class Sync:
                             (mailbox, kind, end, start, kind),
                         ).fetchone()
                         incomplete = failed or pending
-                        if kind in REGULAR and not incomplete:
+                        # Replaying an old disconnected window cannot skip a gap.
+                        continuous = last is None or start is None or start <= last + 1
+                        if kind in REGULAR and not incomplete and (continuous or kind == "last24"):
                             db.execute(
                                 """INSERT INTO gmail_sync_state VALUES (?,?)
                                 ON CONFLICT(mailbox) DO UPDATE SET
@@ -158,6 +178,14 @@ class Sync:
                             (now(), error_message(exc), run),
                         )
                     raise
+                if reconcile and not self.stop.is_set():
+                    self.progress = {"processing": True}
+                    try:
+                        reconcile(self.stop)
+                    except Exception:
+                        # The durable SQLite receipt remains the recovery source, even
+                        # if PostgreSQL was unavailable before the first header write.
+                        self.error = "Mail saved. Resume pending processing under Filters."
         except Exception as exc:
             self.error = error_message(exc)
         finally:

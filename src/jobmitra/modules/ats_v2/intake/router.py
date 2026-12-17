@@ -10,6 +10,7 @@ from pydantic import BaseModel, SecretStr
 from jobmitra.core.workflow import same_origin
 
 from ..common import AtsError
+from ..database import begin_read
 from ..router import AtsRoute
 from ..unified_router import Store, enabled
 from . import document, extraction, mail, permissions, queue, review
@@ -93,6 +94,7 @@ def directory(request: Request, engine: Store, page: int = Query(1, ge=1, le=100
     box = source(request)
     try:
         with engine.connect() as conn:
+            begin_read(conn)
             result = queue.browse(conn, box, {**request.query_params, "page": page})
     except sqlite3.Error:
         raise AtsError("Local email search is unavailable.", 503) from None
@@ -106,11 +108,11 @@ def directory(request: Request, engine: Store, page: int = Query(1, ge=1, le=100
 
 
 @router.post("/index")
-def headers(request: Request, engine: Store, after: int = Query(0, ge=0)):
+def headers(request: Request, engine: Store, after: int = Query(0, ge=0), repair: bool = False):
     box = source(request)
     box.user.require("mailbox")
     with bounded():
-        return queue.index(engine, box, after)
+        return queue.index(engine, box, after, repair=repair)
 
 
 @router.post("/process")

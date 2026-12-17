@@ -109,6 +109,8 @@ def visible(row):
 
 def authorize_decision(user: Principal, d: Decision):
     user.require("applications", "register")
+    if d.action == "hold":
+        raise AtsError("Use Save draft to keep this application in the review queue.")
     if d.action == "add":
         user.require("assign")
     if d.release is not None:
