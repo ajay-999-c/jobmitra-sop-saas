@@ -4,7 +4,14 @@ import {loadProposalEmail,hasEmailChanges} from './email-studio.mjs';
 const $=id=>document.getElementById(id),companyId=document.body.dataset.companyId;
 const base='/api/v12/approved/companies/'+encodeURIComponent(companyId),requests=new Map();
 let context=null,selected=null,epoch=0,busy=false;
-window.JobmitraProposalEmailChanged=()=>hasEmailChanges($('proposalEmailFrame'));
+const edited=new Set();
+for(const form of document.forms){
+ const mark=()=>edited.add(form.id);
+ form.addEventListener('input',mark);
+ form.addEventListener('change',event=>{if(event.isTrusted)mark()});
+}
+window.JobmitraProposalBusy=()=>busy;
+window.JobmitraProposalEmailChanged=()=>edited.size>0||hasEmailChanges($('proposalEmailFrame'));
 const notice=(text,error=false)=>{$('notice').textContent=text;$('notice').classList.toggle('error',error);};
 async function api(path,body){
  const headers={'X-Jobmitra-UI':'1'};
@@ -63,7 +70,7 @@ $('proposalForm').oninput=()=>{if(selected)notice('Form has unsaved changes. The
 $('proposalForm').onsubmit=event=>{event.preventDefault();run(async()=>{
  if(!$('proposalForm').reportValidity())return;
  const body={company_contact_id:$('contact').value||null,recipient_email:$('recipient').value.trim(),consultant:$('consultant').value.trim(),issue_date:$('issueDate').value,reference:$('reference').value.trim(),fee_percent:document.querySelector('[name="fee"]:checked').value};
- const record=await write(base+'/proposals',body);showVersion(record);await refreshHistory(record.id);
+ const record=await write(base+'/proposals',body);edited.delete('proposalForm');showVersion(record);await refreshHistory(record.id);
  $('reference').value='';notice('PDF '+record.reference+' saved as Prepared. Nothing has been sent or accepted.');
 });};
 $('unlock').onclick=()=>run(async()=>{await authorize();await refreshHistory();notice('Company proposal history loaded.');});
@@ -79,14 +86,14 @@ $('signedForm').onsubmit=event=>{event.preventDefault();run(async()=>{
  if(file.size>10*1024*1024||!file.name.toLowerCase().endsWith('.pdf'))throw Error('Choose a PDF up to 10 MB.');
  const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
  const record=await write(base+'/proposals/'+selected.id+'/signed-documents',{filename:file.name,file_base64:btoa(binary)});
- await refreshHistory(record.id);$('signedFile').value='';notice('Signed copy preserved separately. Proposal status has not changed. Review the evidence before explicitly recording acceptance.');
+ edited.delete('signedForm');await refreshHistory(record.id);$('signedFile').value='';notice('Signed copy preserved separately. Proposal status has not changed. Review the evidence before explicitly recording acceptance.');
 });};
 $('status').onchange=()=>{$('acceptanceFields').hidden=$('status').value!=='ACCEPTED';$('signatory').required=$('status').value==='ACCEPTED';$('signedChoice').required=$('status').value==='ACCEPTED';};
 $('statusForm').onsubmit=event=>{event.preventDefault();run(async()=>{
  if(!selected||!$('statusForm').reportValidity())return;
  const accepted=$('status').value==='ACCEPTED';
  const body={status:$('status').value,expected_event_id:selected.latest_event_id,evidence:$('evidence').value.trim(),effective_date:$('effectiveDate').value,confirmed:$('confirmStatus').checked,signed_document_id:accepted?$('signedChoice').value||null:null,authorized_signatory:accepted?$('signatory').value.trim():''};
- const record=await write(base+'/proposals/'+selected.id+'/status',body);await refreshHistory(record.id);notice('Explicit '+record.status+' evidence recorded. Historical PDF bytes are unchanged.');
+ const record=await write(base+'/proposals/'+selected.id+'/status',body);edited.delete('statusForm');await refreshHistory(record.id);notice('Explicit '+record.status+' evidence recorded. Historical PDF bytes are unchanged.');
 });};
 async function start(){
  context=await api(base+'/proposal-context');$('company').value=context.company_name;
