@@ -22,6 +22,7 @@ class Input(BaseModel):
 
 
 class Registration(Input):
+    registration_job_id: int | None = Field(default=None, ge=1)
     candidate: CandidateCreate
     allow_duplicate: bool = False
     source_label: str = Field(default="Other", max_length=100)
@@ -61,6 +62,8 @@ def register(engine, data, root):
     values["candidate_code"] = "ATS-" + uuid4().hex[:16].upper()
     path = None
     request_data = data.model_dump(mode="json")
+    if data.registration_job_id is None:
+        request_data.pop("registration_job_id")
     if data.professional_extras is None:
         request_data.pop("professional_extras")
     if data.experience_months is None:
@@ -81,6 +84,8 @@ def register(engine, data, root):
             prior = receipts.replay(conn, "approved-registration", request_data)
             if prior is not None:
                 return {"id": prior, "replayed": True}
+            if data.registration_job_id:
+                one(conn, "job_descriptions", data.registration_job_id)
             if not data.allow_duplicate:
                 candidates._duplicates(conn, values)
             cid = insert_result(
@@ -118,6 +123,10 @@ def register(engine, data, root):
                     "payload": json.dumps(
                         {
                             "source_label": data.source_label,
+                            "registration_job_id": data.registration_job_id,
+                            "registration_method": "JD Registration"
+                            if data.registration_job_id
+                            else "Candidate Desk",
                             "notice_text": data.notice_text,
                             "registration_purpose": data.registration_purpose or None,
                             **({"experience_months": months} if months is not None else {}),
@@ -199,7 +208,7 @@ def state(engine, job_id=None, *, candidate_id=None):
         )
         for person in people:
             person.update(
-                unified.eligibility_value(allocation.get(person["id"]))
+                unified.eligibility_value(allocation.get(person["id"]), person)
                 if postgres
                 else unified.eligibility(conn, person["id"])
             )

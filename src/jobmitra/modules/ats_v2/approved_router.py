@@ -13,6 +13,7 @@ from jobmitra.core.workflow import same_origin
 
 from . import (
     approved,
+    candidate_pool,
     candidate_registers,
     candidates,
     direct_movement,
@@ -35,7 +36,7 @@ from .payment_router import router as payment_router
 from .profile_router import router as profile_router
 from .proposal_router import router as proposal_pdf_router
 from .router import AtsRoute
-from .schemas import ActivityInput, FeedbackSource, LinkInput
+from .schemas import ActivityInput, FeedbackSource, Input, LinkInput
 from .unified_access import access
 from .unified_router import Store
 
@@ -47,6 +48,32 @@ router.include_router(onboarding_router)
 router.include_router(payment_router)
 router.include_router(profile_router)
 router.include_router(parsed_router)
+
+
+@router.get("/jobs/{job_id}/pool")
+def pool(job_id: int, engine: Store, filters: Annotated[candidate_pool.Filters, Query()]):
+    return candidate_pool.page(engine, job_id, filters)
+
+
+@router.get("/candidates/{candidate_id}/pool-history")
+def pool_history(candidate_id: int, engine: Store):
+    return candidate_pool.history(engine, candidate_id)
+
+
+class Selection(Input):
+    candidate_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1, max_length=100)
+    actor_name: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/jobs/{job_id}/pool", dependencies=[Depends(same_origin)])
+def select_candidates(job_id: int, data: Selection, request: Request, engine: Store):
+    role = access(request)
+    if not receipts.request_key.get():
+        raise AtsError("Supply an Idempotency-Key for this selection.")
+    from .unified_router import current_access
+
+    actor = current_access(request).get("actor_name") or data.actor_name
+    return jobs.attach_selected(engine, job_id, data.candidate_ids, actor, role)
 
 
 @router.post("/jobs/{job_id}/attach", status_code=201, dependencies=[Depends(same_origin)])

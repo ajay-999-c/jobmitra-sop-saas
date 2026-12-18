@@ -547,7 +547,7 @@ def batch_requirements(conn, job_id=None, *, candidate_id=None):
     return requirements
 
 
-def associate(engine, job_id, candidate_id):
+def associate(engine, job_id, candidate_id, *, actor=None):
     with nullcontext(engine) if isinstance(engine, Connection) else transaction(engine) as conn:
         request_data = [job_id, candidate_id]
         prior = receipts.replay(conn, "association", request_data)
@@ -570,8 +570,8 @@ def associate(engine, job_id, candidate_id):
             raise AtsError("Already associated. View Existing JD Pool.", 409)
         result = insert_result(
             conn,
-            text("INSERT INTO jd_candidates(job_id,candidate_id) VALUES(:j,:c)"),
-            {"j": job_id, "c": candidate_id},
+            text("INSERT INTO jd_candidates(job_id,candidate_id,added_by) VALUES(:j,:c,:actor)"),
+            {"j": job_id, "c": candidate_id, "actor": actor},
         )
         receipts.record(
             conn,
@@ -582,6 +582,101 @@ def associate(engine, job_id, candidate_id):
             job_id=job_id,
         )
         return one(conn, "jd_candidates", result.lastrowid)
+
+
+def _new_contacts(conn, job_id, ids, actor=None):
+    """Shared V12 attach path. The DB records ADDED and MOVED on separate statements."""
+    from sqlalchemy import bindparam
+
+    from .unified import eligibility_many
+
+    job = one(conn, "job_descriptions", job_id)
+    if job["status"] != "ACTIVE":
+        raise AtsError("Only ACTIVE JDs can accept candidates.", 409)
+    if not conn.scalar(
+        text("SELECT is_active FROM companies WHERE id=:id"), {"id": job["company_id"]}
+    ):
+        raise AtsError("The company is no longer active.", 409)
+    if len(ids) == 1:
+        from .schemas import MoveInput
+
+        token = receipts.request_key.set(None)
+        try:
+            link = associate(conn, job_id, ids[0], actor=actor)
+            return move_candidate(
+                conn, job_id, link["id"], MoveInput(stage_code="CONTACT", expected_stage="POOL")
+            )
+        finally:
+            receipts.request_key.reset(token)
+
+    def batch(sql):
+        return conn.execute(
+            text(sql).bindparams(bindparam("ids", expanding=True)),
+            {"job": job_id, "ids": ids, "actor": actor},
+        )
+
+    people = (
+        batch(
+            "SELECT id FROM candidates WHERE id IN :ids AND is_active=1 ORDER BY id"
+            + (" FOR UPDATE" if conn.dialect.name == "postgresql" else "")
+        )
+        .scalars()
+        .all()
+    )
+    if len(people) != len(ids):
+        raise AtsError("Review inactive or missing candidates.", 409)
+    for eligibility in eligibility_many(conn, people).values():
+        if not eligibility["can_allocate"]:
+            raise AtsError(
+                "A candidate is unavailable, selected or joined. Refresh the pool.",
+                409,
+                eligibility["reason_code"],
+            )
+    # Only untouched, newly inserted rows may advance. Unique membership and
+    # global selection triggers also guard writers outside the V12 transaction.
+    batch(
+        "INSERT INTO jd_candidates(job_id,candidate_id,added_by) "
+        "SELECT :job,id,:actor FROM candidates WHERE id IN :ids ORDER BY id"
+    )
+    batch(
+        "UPDATE jd_candidates SET stage_code='CONTACT' WHERE job_id=:job "
+        "AND candidate_id IN :ids AND stage_code='POOL'"
+    )
+
+
+def attach_selected(engine, job_id, ids, actor, role):
+    from sqlalchemy import bindparam
+
+    ids = sorted(set(ids))
+    data = [job_id, ids, actor, role]
+    with transaction(engine) as conn:
+        prior = receipts.replay(conn, "pool-selection", data)
+        if prior is not None:
+            return prior
+        existing = set(
+            conn.scalars(
+                text(
+                    "SELECT candidate_id FROM jd_candidates WHERE job_id=:job "
+                    "AND candidate_id IN :ids"
+                ).bindparams(bindparam("ids", expanding=True)),
+                {"job": job_id, "ids": ids},
+            )
+        )
+        fresh = [cid for cid in ids if cid not in existing]
+        if fresh:
+            _new_contacts(conn, job_id, fresh, actor)
+        elif one(conn, "job_descriptions", job_id)["status"] != "ACTIVE":
+            raise AtsError("Only ACTIVE JDs can accept candidates.", 409)
+        result = dict(added=fresh, skipped=sorted(existing))
+        receipts.record(
+            conn,
+            "pool-selection",
+            data,
+            result,
+            job_id=job_id,
+            details=dict(actor_name=actor, actor_role=role, candidate_ids=ids),
+        )
+        return result
 
 
 def attach_contact(engine, job_id, candidate_id):
@@ -608,23 +703,7 @@ def attach_contact(engine, job_id, candidate_id):
         if existing is not None:
             result = linked(conn, job_id, existing)
         else:
-            from .schemas import MoveInput
-
-            # Internal steps share the outer transaction, not its request receipt.
-            token = receipts.request_key.set(None)
-            try:
-                result = associate(conn, job_id, candidate_id)
-                result = move_candidate(
-                    conn,
-                    job_id,
-                    result["id"],
-                    MoveInput(
-                        stage_code="CONTACT",
-                        expected_stage="POOL",
-                    ),
-                )
-            finally:
-                receipts.request_key.reset(token)
+            result = _new_contacts(conn, job_id, [candidate_id])
         receipts.record(
             conn,
             "contact-association",

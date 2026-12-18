@@ -134,6 +134,7 @@ class Review(Strict):
 
 
 class Intake(Strict):
+    registration_job_id: int | None = Field(default=None, ge=1)
     idempotency_key: UUID
     actor_name: str = Field(min_length=1, max_length=120)
     candidate: CompleteCreate
@@ -372,7 +373,7 @@ def _digest(data, scope):
     payload = data.model_dump(mode="json")
     if isinstance(data, Intake):
         # Existing clients must be able to replay pre-workspace intake receipts.
-        for key in ("paste_format", "raw_text"):
+        for key in ("paste_format", "raw_text", "registration_job_id"):
             if payload[key] is None:
                 payload.pop(key)
     return hashlib.sha256(json.dumps([scope, payload], sort_keys=True).encode()).hexdigest()
@@ -562,6 +563,8 @@ def intake(engine, data, role, *, connection=None):
         prior = _prior(conn, data, digest)
         if prior:
             return _state(conn, prior)
+        if data.registration_job_id:
+            one(conn, "job_descriptions", data.registration_job_id)
         if not email_review and not data.paste_format and data.candidate.source != "FOUNDIT_PASTE":
             raise AtsError("Foundit intake must retain Foundit provenance.")
         if not (data.candidate.phone or data.candidate.email):
@@ -610,6 +613,10 @@ def intake(engine, data, role, *, connection=None):
             extra,
             {
                 "source_digest": data.source_digest,
+                "registration_job_id": data.registration_job_id,
+                "registration_method": "JD Registration"
+                if data.registration_job_id
+                else ("Gmail Inbox" if email_review else "Candidate Desk"),
                 "method": "EMAIL_REVIEWED"
                 if email_review
                 else ("CANDIDATE_PASTE_REVIEWED" if data.paste_format else "FOUNDIT_REVIEWED"),

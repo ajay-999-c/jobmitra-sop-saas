@@ -90,10 +90,10 @@ export function installCandidateRegistration(native,{root:defaultRoot,fields,val
     register:async()=>{
      const actor=await native.authorize();
      if(reviewed.raw.trim()){
-      const payload={candidate:reviewed.candidate,extra:reviewed.extra,raw_text:reviewed.raw,paste_format:reviewed.preview.paste_format,source_digest:reviewed.preview.source_digest,confirmed:true,separate_person_reason:'',actor_name:actor};payload.idempotency_key=native.key(form,'paste:'+JSON.stringify(payload));
+      const payload={...(job?{registration_job_id:Number(job.id)}:{}),candidate:reviewed.candidate,extra:reviewed.extra,raw_text:reviewed.raw,paste_format:reviewed.preview.paste_format,source_digest:reviewed.preview.source_digest,confirmed:true,separate_person_reason:'',actor_name:actor};payload.idempotency_key=native.key(form,'paste:'+JSON.stringify(payload));
       const result=await submission.request(native,'/api/v12/approved/foundit/candidates',payload);return result.candidate.id;
      }
-     const payload={candidate:reviewed.candidate,experience_months:reviewed.extra.experience_months,professional_extras:reviewed.extra,source_label:reviewed.source_label,notice_text:reviewed.extra.notice_period_text||'',registration_purpose:reviewed.extra.registration_purpose||null,filename:uploadFile?.name||null,file_base64:uploadFile?await native.base64(uploadFile):null};
+     const payload={...(job?{registration_job_id:Number(job.id)}:{}),candidate:reviewed.candidate,experience_months:reviewed.extra.experience_months,professional_extras:reviewed.extra,source_label:reviewed.source_label,notice_text:reviewed.extra.notice_period_text||'',registration_purpose:reviewed.extra.registration_purpose||null,filename:uploadFile?.name||null,file_base64:uploadFile?await native.base64(uploadFile):null};
      const result=await submission.request(native,'/api/v12/approved/registration',payload);progress.uploaded=true;return result.id;
     },
     upload:async id=>{if(uploadFile)await native.upload(id,uploadFile,form);},

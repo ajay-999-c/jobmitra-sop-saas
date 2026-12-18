@@ -254,13 +254,21 @@ def eligibility(conn, candidate_id, exclude_link=None):
     if locks:
         placed = locks[0]["stage_code"] == "JOINED"
         return eligibility_value("PLACED_LOCKED" if placed else "SELECTED_ON_HOLD")
-    status = conn.scalar(
-        text(
-            "SELECT allocation_eligibility FROM "
-            "v_candidate_allocation_eligibility WHERE candidate_id=:id"
-        ),
-        {"id": candidate_id},
+    row = (
+        conn.execute(
+            text(
+                "SELECT e.allocation_eligibility,c.is_active,c.availability FROM "
+                "v_candidate_allocation_eligibility e JOIN candidates c "
+                "ON c.id=e.candidate_id WHERE e.candidate_id=:id"
+            ),
+            {"id": candidate_id},
+        )
+        .mappings()
+        .first()
     )
+    status = row["allocation_eligibility"] if row else None
+    if exclude_link is None:
+        return eligibility_value(status, row)
     # The view includes the candidate's own current milestone. With exclude_link,
     # no OTHER unresolved link was found, so selection -> joining remains allowed.
     return {
@@ -275,15 +283,17 @@ def eligibility_many(conn, candidate_ids):
     if not candidate_ids:
         return {}
     params = {"ids": candidate_ids}
-    statuses = dict(
-        conn.execute(
+    statuses = {
+        r["candidate_id"]: r
+        for r in conn.execute(
             text(
-                "SELECT candidate_id,allocation_eligibility FROM "
-                "v_candidate_allocation_eligibility WHERE candidate_id IN :ids"
+                "SELECT e.candidate_id,e.allocation_eligibility,c.is_active,c.availability FROM "
+                "v_candidate_allocation_eligibility e JOIN candidates c "
+                "ON c.id=e.candidate_id WHERE e.candidate_id IN :ids"
             ).bindparams(bindparam("ids", expanding=True)),
             params,
-        ).all()
-    )
+        ).mappings()
+    }
     locks = {}
     for row in conn.execute(
         text(
@@ -299,17 +309,25 @@ def eligibility_many(conn, candidate_ids):
     return {
         cid: eligibility_value("PLACED_LOCKED" if locks[cid] == "JOINED" else "SELECTED_ON_HOLD")
         if cid in locks
-        else {
-            "allocation_eligibility": statuses.get(cid) or "AVAILABLE",
-            "can_allocate": True,
-            "reason_code": None,
-        }
+        else eligibility_value(
+            statuses.get(cid, {}).get("allocation_eligibility"), statuses.get(cid)
+        )
         for cid in candidate_ids
     }
 
 
-def eligibility_value(status):
+def eligibility_value(status, person=None):
     reason = {"PLACED_LOCKED": "CANDIDATE_PLACED", "SELECTED_ON_HOLD": "CANDIDATE_SELECTED_ON_HOLD"}
+    if (
+        status not in reason
+        and person
+        and (not person.get("is_active", True) or person.get("availability") == "UNAVAILABLE")
+    ):
+        return {
+            "allocation_eligibility": "UNAVAILABLE",
+            "can_allocate": False,
+            "reason_code": "CANDIDATE_UNAVAILABLE",
+        }
     return {
         "allocation_eligibility": status or "AVAILABLE",
         "can_allocate": status not in reason,
@@ -319,6 +337,10 @@ def eligibility_value(status):
 
 def require_available(conn, candidate_id, exclude_link=None):
     result = eligibility(conn, candidate_id, exclude_link)
+    if result["reason_code"] == "CANDIDATE_UNAVAILABLE":
+        raise AtsError(
+            "This candidate is inactive or marked unavailable.", 409, result["reason_code"]
+        )
     if not result["can_allocate"]:
         raise AtsError(
             "Candidate has an unresolved selection or confirmed joining in another JD.",
