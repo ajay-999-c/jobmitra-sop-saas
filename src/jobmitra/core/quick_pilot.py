@@ -53,11 +53,15 @@ class Lease:
             data = json.loads(raw)
         if data["email"] != email or not HOST.fullmatch(data["origin"]):
             raise ValueError
+        return cls.from_data(data["origin"], data)
+
+    @classmethod
+    def from_data(cls, origin, data):
         salt = bytes.fromhex(data["salt"])
         verifier = bytes.fromhex(data["verifier"])
         if len(salt) != 16 or len(verifier) != 32:
             raise ValueError
-        return cls(data["origin"], salt, verifier)
+        return cls(origin, salt, verifier)
 
     def valid(self, secret):
         digest = hashlib.pbkdf2_hmac("sha256", secret.encode(), self.salt, 600000)
@@ -82,11 +86,11 @@ def sign_in():
     )
 
 
-class Pilot:
-    def __init__(self, app, cfg):
+class EmployeeSession:
+    def __init__(self, app, cfg, email, staff):
         self.app = app
-        self.email = cfg.quick_pilot_email.strip().lower()
-        self.staff = str(UUID(cfg.quick_pilot_staff_id))
+        self.email = email.strip().lower()
+        self.staff = str(UUID(staff))
         if not (
             cfg.ats_v2_enabled
             and cfg.unified_v12_enabled
@@ -94,7 +98,6 @@ class Pilot:
             and not cfg.unified_v12_local_direct_editing
             and not cfg.remote_access_enabled
             and cfg.remote_access_port == 8010
-            and cfg.quick_pilot_enabled
             and len(self.email) <= 120
             and re.fullmatch(r"[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+\.[a-z]{2,}", self.email)
         ):
@@ -102,6 +105,12 @@ class Pilot:
         self.session = None
         self.attempts = deque()
         self.lock = asyncio.Lock()
+
+    def load_lease(self):
+        raise NotImplementedError
+
+    def audit_root(self):
+        raise NotImplementedError
 
     def active(self):
         with self.app.state.ats_v2_engine.connect() as conn:
@@ -123,7 +132,7 @@ class Pilot:
         event = dict(
             at=datetime.now(UTC).isoformat(), staff_id=self.staff, action=operation, status=status
         )
-        with (ROOT / "audit.jsonl").open("a", encoding="utf8") as stream:
+        with (self.audit_root() / "audit.jsonl").open("a", encoding="utf8") as stream:
             stream.write(json.dumps(event) + "\n")
 
     async def login(self, request, lease):
@@ -150,7 +159,7 @@ class Pilot:
                 form["email"].strip().lower() != self.email
                 or not await asyncio.to_thread(lease.valid, secret)
                 or not await asyncio.to_thread(self.active)
-                or lease != await asyncio.to_thread(Lease.load, self.email)
+                or lease != await asyncio.to_thread(self.load_lease)
             ):
                 self.audit("login", 403)
                 return reply(403, "Employee sign-in failed.")
@@ -168,7 +177,7 @@ class Pilot:
         if scope.get("server") != ("127.0.0.1", 8010) or scope["client"][0] != "127.0.0.1":
             raise ValueError
         try:
-            lease = await asyncio.to_thread(Lease.load, self.email)
+            lease = await asyncio.to_thread(self.load_lease)
         except Exception:
             self.session = None
             raise
@@ -227,3 +236,16 @@ class Pilot:
         if response is not None:
             return await response(scope, receive, send)
         await forward(self.app, scope, receive, send, self.email, _PILOT, self.audit)
+
+
+class Pilot(EmployeeSession):
+    def __init__(self, app, cfg):
+        if not cfg.quick_pilot_enabled or cfg.tailscale_enabled:
+            raise RuntimeError("Quick Pilot unavailable")
+        super().__init__(app, cfg, cfg.quick_pilot_email, cfg.quick_pilot_staff_id)
+
+    def load_lease(self):
+        return Lease.load(self.email)
+
+    def audit_root(self):
+        return ROOT

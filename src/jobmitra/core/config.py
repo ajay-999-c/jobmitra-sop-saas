@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     quick_pilot_enabled: bool = False
     quick_pilot_email: str = ""
     quick_pilot_staff_id: str = ""
+    tailscale_enabled: bool = False
+    tailscale_origin: str = ""
+    tailscale_employees: str = ""
     unified_v12_proposals_enabled: bool = False
     unified_v12_proposal_storage_root: Path | None = None
     unified_v12_operator_token: SecretStr | None = None

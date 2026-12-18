@@ -234,7 +234,7 @@ async def forward(app, scope, receive, send, email, proof, audit=None):
         for k, v in headers
         if not (
             (proof is _PILOT and k.lower() == b"cookie")
-            or k.lower().startswith((b"x-forwarded-", b"cf-"))
+            or k.lower().startswith((b"x-forwarded-", b"cf-", b"tailscale-"))
             or k.lower() in {b"forwarded", b"x-real-ip", b"true-client-ip"}
         )
     ]
@@ -276,7 +276,16 @@ async def forward(app, scope, receive, send, email, proof, audit=None):
 async def listener(app, policy):
     """One extra socket, same app/state/pools; no duplicate startup or scheduler."""
     cfg = getattr(getattr(app, "state", None), "settings", None)
-    if getattr(cfg, "quick_pilot_enabled", False) is True:
+    if getattr(cfg, "tailscale_enabled", False) is True:
+        from .tailscale import TailscaleIngress
+
+        try:
+            ingress = TailscaleIngress(app, cfg)
+        except (ValueError, RuntimeError):
+            log.error("Invalid Tailscale settings or conflicting ingress. Remote access disabled.")
+            yield
+            return
+    elif getattr(cfg, "quick_pilot_enabled", False) is True:
         from .quick_pilot import Pilot
 
         try:
