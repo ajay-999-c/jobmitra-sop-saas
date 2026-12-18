@@ -19,6 +19,7 @@ CATEGORIES = (
     "CANDIDATE_FOLLOW_UP",
     "COMPANY_COMMUNICATION",
     "PROMOTIONAL",
+    "SYSTEM_EMAIL",
     "UNCLASSIFIED",
 )
 SOURCES = (
@@ -37,6 +38,8 @@ LABELS = {
     "current location": "current_city",
     "preferred location": "preferred_cities",
     "preferred locations": "preferred_cities",
+    "professional summary": "professional_summary",
+    "primary domain": "primary_domain",
     "designation": "job_title",
     "current job title": "job_title",
     "current designation": "job_title",
@@ -157,6 +160,8 @@ def classify(m, files, contacts):
         or (resume and "Personal reply address" in signals)
     ):
         category = "JOB_PORTAL_APPLICATION"
+    elif not resume and not forwarded and re.match(r"^(mailer-daemon|postmaster)@", sender):
+        category = "SYSTEM_EMAIL"
     elif sender in contacts or (
         has("company")
         and not resume
@@ -172,6 +177,8 @@ def classify(m, files, contacts):
         category = "CANDIDATE_FOLLOW_UP"
     elif resume or has("application"):
         category = "DIRECT_APPLICATION"
+    elif re.match(r"^no[-_.]?reply@", sender):
+        category = "SYSTEM_EMAIL"
     else:
         category = "UNCLASSIFIED"
     if forwarded:
@@ -360,11 +367,18 @@ def extract(m, category, source, signals, resume, contacts, multiple):
 
 def applications(inbox, m, contacts, max_bytes):
     texts = {}
+    ambiguous = []
     for f in m["files"]:
         f["review"], content = document.parse(inbox, m["gmail_id"], f, max_bytes)
+        if f["review"] == "AMBIGUOUS":
+            ambiguous.append((f, content))
         if f["review"] == "RESUME" and f["sha256"] not in texts:
             texts[f["sha256"]] = (f, content)
     category, source, signals = classify(m, m["files"], contacts)
+    if category in CATEGORIES[:4] and len(m["files"]) > 1:
+        # Retain ambiguous documents as independent review slots until a reviewer decides.
+        for f, content in ambiguous:
+            texts.setdefault(f["sha256"], (f, content))
     for f, content in list(texts.values()) or [(None, "")]:
         item = extract(m, category, source, signals, content, contacts, len(texts) > 1)
         item.update(

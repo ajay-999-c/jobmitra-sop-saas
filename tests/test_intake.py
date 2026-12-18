@@ -349,29 +349,38 @@ def test_pg_workflow(restored):
     candidate = second["comparison"]["matches"][0]
     assert candidate["memberships"][0]["stage_code"] == "POOL"
     args = dict(candidate_id=cid, profile_revision=candidate["revision"])
-    update = decision(
-        second, "update", changes={"current_city": "Indore"}, approved=["current_city"], **args
-    )
-    save(b, update)
-    second = load(b)
-    candidate = second["comparison"]["matches"][0]
-    assert candidate["profile"]["current_city"] == "Indore"
-    args["profile_revision"] = candidate["revision"]
-    resume = decision(second, "resume", attachment_id=2, **args)
-    saved = save(b, resume)
-    assert saved["resume_id"] != result["resume_id"]
-    args["profile_revision"] = load(b)["comparison"]["matches"][0]["revision"]
-    assert (
-        save(b, decision(load(b), "resume", attachment_id=2, **args))["resume_id"]
-        == saved["resume_id"]
-    )
-    with pytest.raises(AtsError):
-        save(b, decision(load(b), "add", job_id=job, **args))
+    with pytest.raises(AtsError, match="Already Added"):
+        save(b, decision(second, "add", job_id=job, **args))
     job2 = second["jobs"][1]["id"]
-    rejected = save(b, decision(load(b), "reject", job_id=job2, **args))
-    assert rejected["candidate_id"] == cid
+    combined = decision(
+        second,
+        "reject",
+        job_id=job2,
+        changes={"current_city": "Indore"},
+        approved=["current_city"],
+        confirm_updates=True,
+        attachment_id=2,
+        **args,
+    )
+    saved = save(b, combined)
+    assert saved["candidate_id"] == cid and saved["resume_id"] != result["resume_id"]
+    completed = load(b)
+    assert completed["comparison"]["matches"][0]["profile"]["current_city"] == "Indore"
+    with pytest.raises(AtsError, match="complete"):
+        save(b, decision(completed, "resume", attachment_id=2, **args))
     assert save(other, decision(load(other), "non_candidate"))["candidate_id"] is None
+    # Reopen the mailbox and scan an overlapping import without resetting decisions.
+    reopened = Inbox(root)
+    reopened.key = suffix
+    assert queue.ingest(engine, reopened, cfg.resume_max_bytes)["processed"] == 0
     with engine.connect() as c:
+        done = queue.browse(c, reopened, {"page": 1, "tab": "processed"})
+        assert {r["id"]: r["status"] for r in done["items"]} == {
+            a: "ADDED_TO_JD",
+            b: "REJECTED_FOR_JD",
+            other: "NOT_A_CANDIDATE",
+        }
+        assert done["summary"]["pending"] == 0
         assert (
             c.scalar(text("SELECT count(*) FROM jd_candidates WHERE candidate_id=:c"), {"c": cid})
             == 1
@@ -1044,3 +1053,154 @@ def test_pg_paged_advance_and_summary_only(restored, monkeypatch):
             conn, box, dict(page=2, tab="pending", advance=f"{end['received']},{end['id']}")
         )
         assert wrap["page"] == 1 and wrap["next_id"] == first["items"][0]["id"]
+
+
+def test_pg_grouped_versions_and_reviewed_merge(restored):
+    from types import SimpleNamespace
+
+    from jobmitra.modules.ats_v2 import resumes
+    from jobmitra.modules.ats_v2.intake.router import version_preview, versions
+
+    engine, cfg = restored
+    email = uuid4().hex + "@example.test"
+    one = docx("Alex Example", email)
+    two = one + b" "
+    three = one + b"  "
+    load, save = batch(
+        restored,
+        [
+            message(sender=email, files=[one, two]),
+            message(sender=email, gmail_id="second", files=[three]),
+            message(sender=email, gmail_id="repeat", files=[one]),
+        ],
+    )
+    first = load(0)
+    assert first["comparison"]["status"] == "POSSIBLE_DUPLICATE"
+    (sibling,) = first["siblings"]
+    args = dict(
+        identity_choice="new",
+        attachment_id=first["item"]["suggested_file"],
+        attachments=[dict(choice="same", file_id=sibling["file_id"], revision=sibling["revision"])],
+        changes={"qualification": "BA", "skills": "Excel, Tally", "experience_years": "2"},
+    )
+    key = uuid4()
+    with pytest.raises(AtsError, match="each other attachment"):
+        save(0, decision(first, identity_choice="new"))
+    d = decision(first, **args)
+    saved = save(0, d, key)
+    assert save(0, d, key) == saved
+    cid = saved["candidate_id"]
+    assert len(saved["resume_ids"]) == 2 and load(1)["candidate_id"] == cid
+    assert load(1)["status"] == "SAVED_TO_DATABASE" and not saved["jobs"]
+    with pytest.raises(AtsError):
+        save(1, decision(load(1)))
+    second = load(2)
+    match = next(m for m in second["comparison"]["matches"] if m["id"] == cid)
+    link = dict(
+        candidate_id=cid,
+        identity_choice="link",
+        profile_revision=match["revision"],
+        attachment_id=second["item"]["suggested_file"],
+        confirm_updates=True,
+    )
+    with pytest.raises(AtsError):
+        save(2, decision(second, **link, approved=["full_name"], changes={"full_name": "Changed"}))
+    with pytest.raises(AtsError):
+        save(2, decision(second, **link, approved=["skills"], changes={"skills": ""}))
+    changes = dict(
+        skills="excel, Python",
+        qualification="ba; MBA",
+        experience_years="3",
+        current_employer="New Company",
+        job_title="Analyst",
+        applied_role="Manager",
+    )
+    chosen = [j["id"] for j in second["jobs"][:3]]
+    result = save(
+        2,
+        decision(
+            second,
+            "add",
+            **link,
+            job_ids=chosen,
+            changes=changes,
+            approved=[k for k in changes if k != "applied_role"],
+        ),
+    )
+    assert len(result["jobs"]) == 3 and result["candidate_id"] == cid
+    repeat = load(3)
+    match = next(m for m in repeat["comparison"]["matches"] if m["id"] == cid)
+    profile = match["profile"]
+    assert profile["skills"] == ["Excel", "Tally", "Python"]
+    assert profile["qualification"] == "BA, MBA" and profile["experience_years"] == 3
+    assert profile["job_title"] == "Analyst" and profile["current_employer"] == "New Company"
+    link.update(profile_revision=match["revision"], attachment_id=repeat["item"]["suggested_file"])
+    with pytest.raises(AtsError, match="Already Added"):
+        save(3, decision(repeat, "add", **link, job_ids=chosen[:1]))
+    assert save(3, decision(repeat, **link))["resume_id"] in saved["resume_ids"]
+    history = versions(cid, engine)
+    assert [v["version"] for v in history] == [3, 2, 1]
+    assert sum(v["is_current"] for v in history) == 1
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=cfg)))
+    assert "Alex Example" in version_preview(request, engine, cid, history[1]["id"])["text"]
+    resumes.set_current(
+        engine, cid, history[1]["id"], history[0]["id"], "Reviewer", "LOCAL_DEVELOPMENT"
+    )
+    assert [v["version"] for v in versions(cid, engine) if v["is_current"]] == [2]
+    assert (
+        resumes.download_bytes(engine, cid, history[0]["id"], cfg.ats_v2_resume_storage_root)[0]
+        == three
+    )
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("select count(*) from candidate_intake where candidate_id=:c"), {"c": cid}
+            )
+            == 4
+        )
+        assert (
+            conn.scalar(
+                text("select count(*) from jd_candidates where candidate_id=:c"), {"c": cid}
+            )
+            == 3
+        )
+        assert conn.scalar(
+            text("select details->>'resolution' from intake_decisions where request_key=:k"),
+            {"k": key},
+        )
+
+
+@pytest.mark.parametrize("choice", ["different", "exclude"])
+def test_pg_attachment_separation(restored, choice):
+    a, b = [uuid4().hex + "@example.test" for _ in range(2)]
+    load, save = batch(
+        restored, [message(files=[docx("First Person", a), docx("Second Person", b)])]
+    )
+    row = load(0)
+    (sibling,) = row["siblings"]
+    opt = dict(file_id=sibling["file_id"], revision=sibling["revision"], choice="same")
+    d = decision(
+        row, identity_choice="new", attachment_id=row["item"]["suggested_file"], attachments=[opt]
+    )
+    with pytest.raises(AtsError, match="Different contact"):
+        save(0, d)
+    d.attachments[0].choice = choice
+    result = save(0, d)
+    assert len(result["resume_ids"]) == 1
+    assert load(1)["candidate_id"] is None
+    assert load(1)["status"] == ("NOT_A_CANDIDATE" if choice == "exclude" else "PENDING_REVIEW")
+
+
+def test_inbox_system_classification():
+    assert (
+        draft(message(sender="mailer-daemon@example.test", subject="Delivery failed", body=""))[
+            "category"
+        ]
+        == "SYSTEM_EMAIL"
+    )
+    assert (
+        draft(message(sender="noreply@example.test", subject="Application for developer"))[
+            "category"
+        ]
+        == "DIRECT_APPLICATION"
+    )

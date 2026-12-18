@@ -372,7 +372,7 @@ def browse(conn, box, filters):
     # intermediate pages. Order wraps once, within the same filtered result.
     page = filters["page"]
     next_id = None
-    if filters.get("advance"):
+    if filters.get("advance") and tab in {"all", "pending"}:
         try:
             received, aid = map(int, filters["advance"].split(","))
         except ValueError:

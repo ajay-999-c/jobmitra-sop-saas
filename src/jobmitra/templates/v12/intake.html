@@ -53,12 +53,14 @@
 <div class="pair" id="extra"></div>
 <label id="verifyNotice" class="line"><input type="checkbox" id="verified">I verified the notice period in days</label>
 <div class="pair"><label>Classification<select id="category"></select></label><label>Source<select id="channel"></select></label></div>
-<label id="attachLabel">Resume to save<select id="attachment"></select></label>
+
 <div id="signals"></div>
 <button id="draft" class="link">Save draft</button>
 </details>
+<label id="attachLabel">Resume for this application<select id="attachment"></select></label>
+<div id="attachments"></div>
 <details id="identity" hidden><summary id="identityLabel"></summary><div id="comparison"></div></details>
-<label id="resolution" hidden>Resolution note<input id="reason" maxlength="1000" placeholder="Explain identity or evidence conflicts"></label>
+<label id="resolution" hidden>Identity or evidence conflict · resolution required<input id="reason" maxlength="1000" placeholder="Explain identity or evidence conflicts"></label>
 <section id="jobs">
 <div class="line"><b>Recommended JDs</b><button id="expand" class="link" aria-expanded="false">All Active JDs</button></div>
 <input id="search" hidden type="search" placeholder="Search title, company, city or JD code" aria-label="Search all active JDs">
@@ -68,7 +70,7 @@
 <details id="audit"><summary>Application history</summary><div id="log"></div></details>
 </div>
 <div id="decisions" hidden><small id="effect" role="status"></small>
-<div class="line"><button id="reject" class="reject">✕ &nbsp; Reject</button><button id="save">Save Candidate</button></div></div>
+<div class="line"><button id="reject" class="reject">✕ &nbsp; Reject</button><button id="save">Save Candidate</button><button id="add" hidden>Save &amp; Add to JD</button></div></div>
 </section>
 </div></div></div></main>
 <dialog id="filterPanel"><div class="bar"><h2>Filter emails</h2><button data-close>Close</button></div>

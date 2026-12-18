@@ -1,14 +1,18 @@
 """Use the existing V12 authorization boundary for every inbound operation."""
 
+import hashlib
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import text
 
 from jobmitra.core.workflow import same_origin
 
+from .. import resumes
 from ..common import AtsError
 from ..database import begin_read
 from ..router import AtsRoute
@@ -114,6 +118,35 @@ def process(request: Request, engine: Store, retry: int | None = None, revision:
         return queue.ingest(
             engine, box, request.app.state.settings.resume_max_bytes, retry, revision
         )
+
+
+@router.get("/profiles/{cid}/versions")
+def versions(cid: int, engine: Store):
+    with engine.connect() as conn:
+        begin_read(conn)
+        return [
+            dict(r)
+            for r in conn.execute(
+                text("""SELECT id,created_at,is_current,
+            storage_path IS NOT NULL AS available, row_number() OVER (ORDER BY id) AS version
+            FROM candidate_resumes WHERE candidate_id=:cid AND resume_kind='ORIGINAL'
+            ORDER BY id DESC"""),
+                {"cid": cid},
+            ).mappings()
+        ]
+
+
+@router.get("/profiles/{cid}/versions/{rid}/preview")
+def version_preview(request: Request, engine: Store, cid: int, rid: int):
+    cfg = request.app.state.settings
+    with bounded():
+        raw, _, filename = resumes.download_bytes(engine, cid, rid, cfg.ats_v2_resume_storage_root)
+        ext = Path(filename).suffix.lower().lstrip(".")
+        if ext not in {"pdf", "docx"} or len(raw) > cfg.resume_max_bytes:
+            raise AtsError("Preview unavailable for this version.")
+        file = dict(extension=ext, sha256=hashlib.sha256(raw).hexdigest())
+        status, content = document.cached_text(source(request), file, raw)
+        return dict(status=status, text=content)
 
 
 @router.get("/{aid}")

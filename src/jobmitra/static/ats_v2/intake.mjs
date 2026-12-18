@@ -18,8 +18,8 @@ async function api(path='',payload,key=uuid()){
   if(payload)Object.assign(headers,{'Content-Type':'application/json','Idempotency-Key':key});
   const r=await fetch('/api/v12/intake'+path,{method:payload?'POST':'GET',headers,cache:'no-store',body:payload?JSON.stringify(payload):undefined});
   const data=await r.json();
-  if(r.status===403&&data.code==='OPERATOR_ACCESS_REQUIRED'){
-    dirty=false;location.reload();
+  if(!dirty&&!saving&&r.status===403&&data.code==='OPERATOR_ACCESS_REQUIRED'){
+    location.reload();
   }
   if(!r.ok){
     const fields=(data.fields||[]).map(path=>display(path.at(-1))).join(', ');
@@ -27,7 +27,7 @@ async function api(path='',payload,key=uuid()){
   }
   return data;
 }
-const views={all:'All',pending:'Pending',processed:'Done',others:'Others'};
+const views={pending:'Pending',all:'All',processed:'Done',others:'Others'};
 const names={full_name:'Full Name',phone:'Mobile',email:'Email',current_city:'Current City',
   applied_role:'Applied Role',job_title:'Current Job Title',experience_years:'Total Experience (years)',skills:'Skills',
   alternative_phone:'Alternative mobile',current_employer:'Current company',preferred_cities:'Preferred locations',
@@ -39,7 +39,7 @@ const matchingFields=new Set([...primary,'alternative_email','alternative_phone'
   'preferred_cities','current_employer','qualification','expected_salary_inr','expected_salary_basis','expected_salary_period']);
 const rowVersions=new WeakMap();
 let page=1,list,record,baseline={},saving=false,requestNumber=0,matchNumber=0,changeTimer,dirty=false;
-let tab='all',filters=new URLSearchParams(),selected=new Set(),queryTimer,checking=false,noticeTimer;
+let tab='pending',filters=new URLSearchParams(),selected=new Set(),queryTimer,checking=false,noticeTimer;
 const notify=(s,error=false)=>{
   clearTimeout(noticeTimer);show('notice',s);$('notice').hidden=!s;$('notice').className=error?'bad':'good';
   noticeTimer=setTimeout(()=>$('notice').hidden=true,error?8500:4200);
@@ -58,6 +58,9 @@ function state(r){
   }
   if(r.category==='COMPANY_COMMUNICATION')return ['other','Company'];
   if(r.category==='PROMOTIONAL')return ['other','Promotional'];
+  if(r.category==='SYSTEM_EMAIL'||(r.category==='UNCLASSIFIED'&&/^(mailer-daemon|postmaster|no[-_.]?reply)@/i.test(r.header?.sender)))return ['other','System'];
+  if(r.status==='DUPLICATE_REVIEW'||(isCandidate(r.category)&&r.duplicate&&r.duplicate!=='NEW_CANDIDATE'))
+    return ['duplicate-review',r.duplicate==='CONFLICTING_IDENTITY'?'Identity conflict':'Duplicate review'];
   return ['',isCandidate(r.category)?'Pending':'Unclassified'];
 }
 function clearPanels(){
@@ -67,7 +70,7 @@ function clearPanels(){
   $('prompt').hidden=false;show('heading','Candidate details');show('prompt','Choose a message to see candidate details.');
   show('original','Select an email to review.');show('letterSource','');
   for(const id of ['more','identity','audit'])$(id).open=false;
-  for(const id of ['fields','extra','comparison','suggestions','log','outcome'])$(id).replaceChildren();
+  for(const id of ['fields','extra','attachments','comparison','suggestions','log','outcome'])$(id).replaceChildren();
   $('letter').inert=$('right').inert=false;
 }
 function leave(){return !saving&&(!dirty||window.confirm('Leave without saving these edits?'))}
@@ -82,8 +85,6 @@ function rowButton(r){
   who.append(make('b',r.fields.full_name||h.sender_name||h.sender||'Unknown sender'),time);
   const meta=make('div',null,'line');
   meta.append(make('small',r.source+(r.resume?' · CV':'')));
-  if(!cls&&isCandidate(r.category)&&['POSSIBLE_DUPLICATE','CONFLICTING_IDENTITY'].includes(r.duplicate))
-    meta.append(make('span',r.duplicate==='CONFLICTING_IDENTITY'?'Conflict':'Possible duplicate','duplicate'));
   meta.append(make('span',label,'state'));
   el.append(who,make('span',h.subject||'(No subject)','subject'),meta);
   return el;
@@ -171,6 +172,7 @@ async function openRow(id){
     const result=$('outcome');
     result.append(make('h3',item.fields.full_name||title));
     if(r.candidate_id)result.append(make('p','Candidate #'+r.candidate_id+' · '+(r.status==='REJECTED_FOR_JD'?'Retained in Candidate Desk':'Saved in Candidate Desk')));
+    if(r.candidate_id)result.append(versionPanel(r.candidate_id,true));
     for(const [k,v] of Object.entries(item.fields))if(format(v))result.append(make('small',(names[k]||display(k))+' · '+format(v)));
     $('audit').open=true;
   }else{
@@ -242,9 +244,22 @@ function original(r){
     }
     original.append(card);
   }
-  if(item.multiple)original.append(make('p','Separate application for attachment #'+item.suggested_file,'warn'));
+  if(pendingStates.includes(r.status)){
+    for(const row of r.siblings||[]){
+      if(!pendingStates.includes(row.status))continue;
+      const file=item.files.find(f=>f.id===row.file_id);
+      const label=make('label',(file?.filename||'Attachment')+(row.name?' · '+row.name:''));
+      const pick=make('select');pick.dataset.file=row.file_id;pick.dataset.revision=row.revision;
+      pick.append(new Option('Review this attachment…',''),new Option('Same Candidate','same'),
+        new Option('Different Candidates','different'),new Option('Exclude Attachment','exclude'));
+      pick.value=item.draft?.attachments?.find(a=>a.file_id===row.file_id)?.choice||'';
+      label.append(pick);$('attachments').append(label);
+    }
+  }
   $('attachLabel').hidden=select.options.length===1;
-  select.value=(item.draft?item.draft.attachment_id:item.suggested_file)||'';
+  const suggested=item.files.find(f=>f.id===item.suggested_file);
+  select.value=(item.draft?item.draft.attachment_id:suggested?.review==='RESUME'?item.suggested_file:null)||'';
+  if(item.multiple)select.options[0].textContent='Exclude Attachment';
   const log=$('log');
   log.append(make('small','Received · '+date(m.received)+' IST'));
   if(m.imported)log.append(make('small','Gmail import · '+date(m.imported)+' IST'));
@@ -297,45 +312,121 @@ function identityBadge(){
   const status=record.comparison.status;
   show('stage',display(status));$('stage').className='pill '+(/POSSIBLE|CONFLICT/.test(status)?'duplicate':'');
 }
+const protectedFields=new Set(['full_name','phone','email','candidate_code']);
+function mergeValue(key,old,input){
+  if(!['skills','preferred_cities','qualification'].includes(key))return input.trim();
+  const seen=new Map();
+  for(const source of [old,input]){
+    const tokens=Array.isArray(source)?source:String(source||'').split(key==='qualification'?/[,;\n]/:/[,;|•]/);
+    for(const raw of tokens){
+      const value=raw.trim(),id=value.toLowerCase();
+      if(value&&!seen.has(id))seen.set(id,value);
+    }
+  }
+  return [...seen.values()].join(', ');
+}
+function updatesFor(person,approved){
+  const updates=make('details');updates.className='updates';
+  for(const k of list.core){
+    const field=$('f_'+k);
+    if(!field||!field.value.trim()||protectedFields.has(k))continue;
+    const old=person.profile[k],next=mergeValue(k,old,field.value);
+    if(!next||next===format(old)||(/(_inr|_years|_days)$/.test(k)&&old!=null&&+next===+old))continue;
+    const label=make('label',null,'line merge'),check=make('input');
+    check.type='checkbox';check.className='approve';check.value=k;check.dataset.next=next;
+    check.checked=approved.get(k)===next;
+    label.append(check,(names[k]||display(k))+' · '+(format(old)||'Fill missing')+' → '+next);
+    updates.append(label);
+  }
+  if(updates.childElementCount){
+    updates.prepend(make('summary','Approve professional changes · '+updates.childElementCount));
+    updates.open=true;
+  }
+  return updates;
+}
+function versionPanel(cid,editable){
+  const panel=make('details',null,'versions'),box=make('div');
+  panel.append(make('summary','Resume history'),box);
+  let loaded=false;
+  panel.ontoggle=async()=>{
+    if(!panel.open||loaded)return;
+    loaded=true;box.textContent='Loading versions…';
+    try{
+      const base='/profiles/'+cid+'/versions',rows=await api(base);
+      const current=rows.find(r=>r.is_current);
+      box.textContent=rows.length?'':'No original resumes yet.';
+      for(const row of rows){
+        const line=make('div',null,'line');
+        line.append(make('b','V'+row.version+(row.is_current?' · Primary':'')),make('small',date(row.created_at)));
+        if(row.available){
+          line.append(button('Preview',async()=>{
+            const ticket=++previewNumber;
+            show('filename','Resume V'+row.version);show('previewText','Loading…');$('resumePanel').showModal();
+            try{const result=await api(base+'/'+row.id+'/preview');
+              if(ticket===previewNumber)show('previewText',result.text||display(result.status))}
+            catch(e){show('previewText',e.message)}
+          }));
+          const url='/api/ats-v2/candidates/'+cid+'/resumes/'+row.id+'/download';
+          const dl=make('a','Download');dl.href=url;dl.download='';line.append(dl);
+          if(editable&&!row.is_current)line.append(button('Make primary',async e=>{
+            if(saving||!confirm('Use V'+row.version+' as the primary resume in Candidate Desk?'))return;
+            const b=e.currentTarget;b.disabled=true;
+            try{
+              const response=await fetch('/api/v12/approved/candidates/'+cid+'/resumes/'+row.id+'/current',
+                {method:'POST',headers:{'X-Jobmitra-UI':'1','Content-Type':'application/json','Idempotency-Key':uuid()},
+                 body:JSON.stringify({actor_name:'ATS reviewer',expected_current_id:current?.id||null})});
+              if(!response.ok)throw Error((await response.json()).detail||'Could not select primary resume.');
+              loaded=false;await panel.ontoggle();notify('Primary resume updated.');
+            }catch(err){fail(err)}finally{b.disabled=false}
+          }));
+        }else line.append(make('small','File unavailable'));
+        box.append(line);
+      }
+    }catch(e){loaded=false;box.textContent=e.message}
+  };
+  return panel;
+}
 function matches(){
   const c=record.comparison;
   identityBadge();
   const box=$('comparison'),old=current();
-  const approved=new Set([...box.querySelectorAll('.approve:checked')].map(el=>el.value));
+  const approved=new Map([...box.querySelectorAll('.approve:checked')].map(el=>[el.value,el.dataset.next]));
   box.replaceChildren();
   if(!old)record.chosen=record.candidate_id||null;
   $('identity').hidden=!c.matches.length&&!c.previous.length;
   show('identityLabel',c.matches.length?'Compare and link existing profiles':'Previous applications');
   if(c.matches.length&&!current())$('identity').open=true;
   for(const p of c.previous)box.append(make('small','Application #'+p.id+' · '+date(p.received)+' IST · '+display(p.status)+' · '+p.reasons.join(', ')));
+  if(c.status==='POSSIBLE_DUPLICATE'&&c.matches.length&&!record.candidate_id){
+    const label=make('label',null,'line'),choice=make('input');
+    choice.type='radio';choice.name='existing';choice.checked=record.separate===true;
+    choice.onchange=()=>{record.chosen=null;record.separate=true;matches();jobs()};
+    label.append(choice,'Different person · Create a new profile');box.append(label);
+  }
   for(const m of c.matches){
     const card=make('div',null,'existing'),choice=make('input'),label=make('label',null,'line');
     choice.type='radio';choice.name='existing';choice.value=m.id;choice.checked=record.chosen===m.id;
-    choice.onchange=()=>{record.chosen=m.id;matches();jobs()};
+    choice.onchange=()=>{record.chosen=m.id;record.separate=false;matches();jobs()};
     label.append(choice,'Link '+m.profile.full_name+' · '+m.profile.candidate_code);
     card.append(label,make('small',m.reasons.join(', ')+' · '+display(m.allocation_eligibility)));
-    const details=make('details');details.append(make('summary','Profile, resumes and memberships'));
+    const details=make('details');details.append(make('summary','Profile and memberships'));
     for(const [k,v] of Object.entries(m.profile))if(format(v))details.append(make('small',(names[k]||display(k))+' · '+format(v)));
-    for(const v of m.versions)details.append(make('small','Resume #'+v.id+' · '+date(v.created_at)+(v.is_current?' · Current':'')));
     for(const j of m.memberships)details.append(make('small',j.jd_code+' · '+j.title+' · '+display(j.stage_code)+(j.attachment_removed?' (removed)':'')));
     card.append(details);
+    card.append(versionPanel(m.id,choice.checked));
     if(choice.checked){
-      const updates=make('details');updates.append(make('summary','Choose profile fields to update'));
-      for(const k of list.core){
-        const el=$('f_'+k),label=make('label',null,'line'),check=make('input');
-        if(!el)continue;
-        check.type='checkbox';check.className='approve';check.value=k;
-        check.checked=approved.has(k)&&box.dataset.person===String(m.id);
-        label.append(check,(names[k]||display(k))+' · '+(format(m.profile[k])||'—')+' → '+(el.value||'—'));
-        updates.append(label);
-      }
-      card.append(updates);
+      const sameProfile=box.dataset.person===String(m.id)&&box.dataset.revision===m.revision;
+      card.append(updatesFor(m,sameProfile?approved:new Map()));
+      box.dataset.revision=m.revision;
     }
     box.append(card);
   }
   box.dataset.person=String(record.chosen);
-  $('resolution').hidden=!/POSSIBLE|CONFLICT/.test(c.status)&&
-    !Object.values(record.item.evidence).some(ev=>ev.some(e=>e.conflict));
+  conflictPrompt();
+}
+function conflictPrompt(){
+  $('resolution').hidden=record.comparison.status!=='CONFLICTING_IDENTITY'&&!Object.entries(record.item.evidence)
+    .some(([k,ev])=>(protectedFields.has(k)||['alternative_email','alternative_phone'].includes(k))&&ev.some(e=>e.conflict)&&!(k in record.item.corrections)&&$('f_'+k)?.value===baseline[k]);
 }
 function expand(on){
   $('search').hidden=!on;$('expand').setAttribute('aria-expanded',String(on));
@@ -353,12 +444,13 @@ function restriction(j){
 function updateAction(){
   const n=selected.size;
   const invalid=[...selected].some(id=>restriction(record.jobs.find(j=>j.id===id)));
-  const label=n>1?'Save & Add to '+n+' JDs':n?'Save & Add to JD':'Save Candidate';
-  show('save',label);
-  $('save').disabled=saving||checking||invalid;
+  $('add').hidden=!n;
+  show('add',n>1?'Save & Add to '+n+' JDs':'Save & Add to JD');
+  $('add').disabled=saving||checking||invalid;
+  $('save').disabled=saving||checking;
   $('reject').disabled=saving;
   const resume=$('attachment').value?' · Resume selected':'';
-  show('effect',checking?'Checking matches…':invalid?'Remove unavailable or ineligible JDs to save.':
+  show('effect',checking?'Checking matches…':invalid?'Remove unavailable JDs to assign. Save Candidate skips JDs.':
     (n?n+' selected · One profile':'No JD selected · Save to Candidate Desk only')+resume);
   $('effect').className=invalid?'bad':'';
   $('effect').title=resume?$('attachment').selectedOptions[0].textContent:'';
@@ -399,7 +491,10 @@ function payload(action){
   for(const k of list.fields)if($('f_'+k).value!==baseline[k])changes[k]=$('f_'+k).value;
   const person=current(),exclude=action==='non_candidate';
   return {action,revision:record.revision,
-    changes,category:$('category').value,source:$('channel').value,job_ids:exclude?[]:[...selected],
+    changes,category:$('category').value,source:$('channel').value,job_ids:['add','reject','draft'].includes(action)?[...selected]:[],
+    identity_choice:exclude||action==='draft'?null:person?'link':'new',
+    attachments:exclude?[]:[...$('attachments').querySelectorAll('select')].filter(el=>el.value)
+      .map(el=>({file_id:+el.dataset.file,choice:el.value,revision:+el.dataset.revision})),
     candidate_id:person?.id,profile_revision:person?.revision,resolution:$('reason').value,
     attachment_id:exclude?null:Number($('attachment').value)||null,notice_verified:$('verified').checked,
     approved:exclude||action==='draft'?[]:[...$('comparison').querySelectorAll('.approve:checked')].map(i=>i.value)};
@@ -408,14 +503,20 @@ let pending,lastAttempt;
 function confirmAction(action){
   if(saving||!record)return;
   const d=payload(action),reject=action==='reject';
-  const jobs=[...selected].map(id=>record.jobs.find(j=>j.id===id));
+  const jobs=d.job_ids.map(id=>record.jobs.find(j=>j.id===id));
   const blocked=jobs.some(j=>!j||restriction(j)==='Already Added');
   const effects=[(d.candidate_id?'Link '+current().profile.candidate_code:'Register in Candidate Desk')+
     ' · '+($('f_full_name').value||'Application #'+record.id)];
-  if(selected.size)effects.push((reject?'Reject only for ':'Add to ')+jobs.map(j=>j?j.jd_code+' '+j.title:'Unavailable JD').join(', '));
+  if(d.identity_choice==='new'&&record.comparison.previous.length)effects.push('Create one profile after comparing previous applications. Review other emails separately.');
+  if(action==='talent')effects.push('Save without assigning any JD.');
+  if(jobs.length)effects.push((reject?'Reject only for ':'Add to ')+jobs.map(j=>j?j.jd_code+' '+j.title:'Unavailable JD').join(', '));
   if(d.attachment_id)effects.push('Link resume · '+$('attachment').selectedOptions[0].textContent);
-  if(d.approved.length)effects.push('Overwrite selected profile fields\n'+d.approved.map(k=>
-    (names[k]||display(k))+' · '+(format(current().profile[k])||'—')+' → '+$('f_'+k).value).join('\n'));
+  for(const pick of $('attachments').querySelectorAll('select')){
+    if(pick.value)effects.push(pick.parentElement.firstChild.textContent+' · '+pick.selectedOptions[0].textContent);
+  }
+  if(d.attachment_id||d.attachments.some(a=>a.choice==='same'))effects.push('The last new version becomes primary. You can change it in Resume history.');
+  if(d.approved.length)effects.push('Apply approved changes\n'+d.approved.map(k=>
+    (names[k]||display(k))+' · '+(format(current().profile[k])||'—')+' → '+mergeValue(k,current().profile[k],$('f_'+k).value)).join('\n'));
   if(reject&&(!selected.size||blocked||checking))effects.splice(0,effects.length,
     'Select available JDs to reject for those roles and keep the candidate. Excluding an unrelated email will not create a profile.');
   show('decisionTitle',reject?'Reject application?':'Confirm candidate save');
@@ -423,6 +524,18 @@ function confirmAction(action){
   $('exclude').hidden=!reject||!!record.candidate_id;
   $('approve').hidden=reject&&(!selected.size||blocked||checking);
   show('approve',reject?'Reject for selected JDs · Keep profile':'Confirm Save');
+  if(!$('approve').hidden){
+    let problem='';
+    const unanswered=[...$('attachments').querySelectorAll('select')].find(el=>!el.value);
+    if(!d.candidate_id&&record.comparison.matches.length&&!(record.separate&&record.comparison.status==='POSSIBLE_DUPLICATE')){
+      $('identity').open=true;problem='Select a matching profile or resolve the identity first.';
+    }else if(unanswered)problem='Review the other attachments before saving.';
+    else if(!$('resolution').hidden&&d.resolution.trim().length<10)problem='Explain how the identity or evidence conflict was resolved (10 characters minimum).';
+    if(problem){
+      if(!reject){notify(problem,true);(unanswered||(!$('resolution').hidden?$('reason'):$('identity'))).scrollIntoView({block:'center'});return}
+      $('approve').hidden=true;show('question',problem+' You can still exclude an unrelated email.');
+    }
+  }
   pending=d;$('confirm').showModal();
 }
 async function submit(data){
@@ -438,6 +551,7 @@ async function submit(data){
     completed=true;dirty=false;lastAttempt=null;
     const cursor=record.message.received+','+id;
     clearPanels();
+    if(advance&&tab!=='all')tab='pending';
     await browse(page,id,advance?cursor:null);
     const count=result.jobs?.length;
     const message=advance?data.action==='non_candidate'?'Email excluded.':data.action==='reject'?
@@ -462,6 +576,7 @@ async function recheck(){
   try{
     const fresh=await api('/'+id+'/check',payload('draft'));
     if(ticket!==matchNumber||record?.id!==id)return;
+    if(record.comparison.matches.map(m=>m.id).join()!==fresh.comparison.matches.map(m=>m.id).join())record.separate=false;
     Object.assign(record,fresh);matches();jobs();
   }catch(e){if(ticket===matchNumber)fail(e)}
   finally{if(ticket===matchNumber&&record?.id===id){checking=false;updateAction()}}
@@ -475,11 +590,12 @@ $('review').oninput=e=>{
   if(id==='search')return;
   dirty=true;
   if(id.startsWith('f_')){
-    const approval=$('comparison').querySelector('.approve[value="'+id.slice(2)+'"]');
-    if(approval){
-      const k=id.slice(2);
-      approval.checked=false;
-      approval.nextSibling.textContent=(names[k]||display(k))+' · '+(format(current()?.profile[k])||'—')+' → '+(e.target.value||'—');
+    conflictPrompt();
+    const k=id.slice(2),person=current();
+    if(person&&list.core.includes(k)){
+      const box=$('comparison').querySelector('.updates');
+      const approved=new Map([...box.querySelectorAll('.approve:checked')].map(el=>[el.value,el.dataset.next]));
+      box.replaceWith(updatesFor(person,approved));
     }
     e.target.parentElement.className='corrected';
     if(id==='f_notice_days'){$('verified').checked=false;$('verifyNotice').hidden=!e.target.value}
@@ -497,7 +613,8 @@ $('convert').onclick=()=>{$('category').value=list.categories[0];dirty=true;layo
 $('expand').onclick=()=>{expand($('search').hidden);jobs()};
 $('search').oninput=jobs;
 $('draft').onclick=()=>submit(payload('draft'));
-$('save').onclick=()=>confirmAction(selected.size?'add':'talent');
+$('save').onclick=()=>confirmAction('talent');
+$('add').onclick=()=>confirmAction('add');
 $('reject').onclick=()=>confirmAction('reject');
 $('approve').onclick=()=>submit(pending);
 $('exclude').onclick=()=>submit(payload('non_candidate'));
@@ -519,7 +636,7 @@ $('filters').onsubmit=e=>{
 };
 $('filters').onreset=e=>{
   if(!leave()){e.preventDefault();return}
-  filters=new URLSearchParams();$('filterPanel').close();show('filterToggle','Filters');$('query').value='';tab='all';
+  filters=new URLSearchParams();$('filterPanel').close();show('filterToggle','Filters');$('query').value='';tab='pending';
   browse().catch(fail);
 };
 $('query').oninput=()=>{clearTimeout(queryTimer);queryTimer=setTimeout(()=>{if(leave())browse().catch(fail)},180)};

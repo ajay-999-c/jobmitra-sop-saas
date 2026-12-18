@@ -1,6 +1,7 @@
 """All decisions and canonical business writes share the V12 writer transaction."""
 
 import hashlib
+import re
 from typing import Literal
 from uuid import UUID, uuid5
 
@@ -14,7 +15,14 @@ from ..database import transaction
 from . import extraction, matching, queue
 
 EXCLUDE = {"draft", "hold", "non_candidate"}
-FINAL = {"ADDED_TO_JD", "REJECTED_FOR_JD", "NOT_A_CANDIDATE"}
+PENDING = {queue.PENDING, queue.DUP, "ON_HOLD"}
+IDENTITY = {"full_name", "phone", "email", "candidate_code"}
+
+
+class AttachmentChoice(profiles.Strict):
+    file_id: int
+    choice: Literal["same", "different", "exclude"]
+    revision: int | None = None
 
 
 class Decision(profiles.Strict):
@@ -38,6 +46,8 @@ class Decision(profiles.Strict):
     job_ids: list[int] = Field(default_factory=list, max_length=100)
     confirm_updates: bool = False
     attachment_id: int | None = None
+    attachments: list[AttachmentChoice] = Field(default_factory=list)
+    identity_choice: Literal["new", "link"] | None = None
     profile_revision: str | None = None
     category: str
     source: str
@@ -102,17 +112,7 @@ def details(conn, box, aid, changes=None):
         details=True,
     )[0]
     snapshots = profiles.comparison_profiles(conn, [m["id"] for m in result["matches"]])
-    versions = {}
-    if snapshots:
-        for version in conn.execute(
-            text("""SELECT candidate_id,id,resume_kind,is_current,created_at
-            FROM candidate_resumes WHERE candidate_id=ANY(:ids) AND resume_kind='ORIGINAL'
-            ORDER BY id DESC"""),
-            {"ids": list(snapshots)},
-        ).mappings():
-            versions.setdefault(version["candidate_id"], []).append(dict(version))
     for match in result["matches"]:
-        match["versions"] = versions.get(match["id"], [])
         profile = snapshots[match["id"]]
         match["profile"] = {
             k: v
@@ -122,7 +122,7 @@ def details(conn, box, aid, changes=None):
         match["revision"] = profile["revision"]
     ranked = (
         matching.rank(item, matching.active(conn))
-        if (item["category"] in extraction.CATEGORIES[:4] and row["status"] not in FINAL)
+        if (item["category"] in extraction.CATEGORIES[:4] and row["status"] in PENDING)
         else []
     )
     if changes:
@@ -139,6 +139,17 @@ def details(conn, box, aid, changes=None):
         revision=row["revision"],
         status=row["status"],
         candidate_id=row["candidate_id"],
+        siblings=[
+            dict(
+                file_id=r["payload"]["suggested_file"],
+                revision=r["revision"],
+                status=r["status"],
+                id=r["id"],
+                name=r["payload"]["fields"].get("full_name"),
+            )
+            for r in siblings(conn, box, row)
+            if r["status"] in PENDING and not r["candidate_id"]
+        ],
         registered=conn.scalar(
             text("SELECT created_at FROM candidates WHERE id=:id"), {"id": row["candidate_id"]}
         )
@@ -157,6 +168,200 @@ def selected(item, attachment_id):
         if f["id"] == attachment_id and f["review"] in {"RESUME", "AMBIGUOUS"}:
             return f
     raise AtsError("Choose a reviewed, readable resume.")
+
+
+def siblings(conn, box, row):
+    if not row["payload"].get("multiple"):
+        return []
+    return (
+        conn.execute(
+            text("""SELECT id,revision,status,payload,candidate_id FROM candidate_intake
+      WHERE mailbox_key=:box AND gmail_id=:mid AND id<>:aid ORDER BY id"""),
+            dict(box=box.key, mid=row["gmail_id"], aid=row["id"]),
+        )
+        .mappings()
+        .all()
+    )
+
+
+def merge_changes(profile, core, approved):
+    if set(approved) & IDENTITY or not set(approved) <= core.keys():
+        raise AtsError("Approve professional fields only. Keep the existing identity.")
+    changes = {}
+    for k in approved:
+        value = core[k]
+        if value is None or not str(value).strip() or value == []:
+            raise AtsError("Empty values cannot replace profile information.")
+        old = profile.get(k)
+        if k in {"skills", "qualification", "preferred_cities"}:
+
+            def parts(v):
+                return v if isinstance(v, list) else re.split(r"[,;\n]", v or "")
+
+            unique = {}
+            for token in parts(old) + parts(value):
+                if token.strip():
+                    unique.setdefault(token.strip().casefold(), token.strip())
+            value = list(unique.values())
+            if not value:
+                raise AtsError("Choose a non-empty professional value.")
+            if k == "qualification":
+                value = ", ".join(value)
+        if value != old:
+            changes[k] = value
+    return changes
+
+
+def conflicts(item):
+    return any(
+        e["conflict"]
+        and k in IDENTITY | {"alternative_email", "alternative_phone"}
+        and k not in item["corrections"]
+        for k, ev in item["evidence"].items()
+        for e in ev
+    )
+
+
+def resolution(item, d, comparison):
+    status = comparison["status"]
+    if d.identity_choice and d.identity_choice != ("link" if d.candidate_id else "new"):
+        raise AtsError("Review the selected candidate again.", 409)
+    if status == "CONFLICTING_IDENTITY" or conflicts(item):
+        if len(d.resolution.strip()) < 10:
+            raise AtsError("Record how the duplicate or conflicting evidence was resolved.", 409)
+        return d.resolution.strip()
+    if len(d.resolution.strip()) >= 10:
+        return d.resolution.strip()
+    if d.identity_choice:
+        if d.identity_choice == "new" and comparison["matches"]:
+            return "Reviewer explicitly chose a separate person after checking possible matches."
+        return (
+            "Reviewer linked candidate #" + str(d.candidate_id)
+            if d.candidate_id
+            else "Reviewer confirmed a new profile after comparing applications."
+        )
+    if status == "POSSIBLE_DUPLICATE":
+        raise AtsError("Confirm the matching profile or choose a new candidate.", 409)
+    return d.resolution.strip()
+
+
+def save_file(conn, engine, box, settings, row, file, cid, key, digest, paths):
+    existing = conn.execute(
+        text("""SELECT id,candidate_id FROM candidate_resumes
+        WHERE parsed_json::jsonb->>'sha256'=:sha AND resume_kind='ORIGINAL'
+        ORDER BY id"""),
+        {"sha": file["sha256"]},
+    ).all()
+    if any(c != cid for _, c in existing):
+        raise AtsError("Resume belongs to another candidate.", 409)
+    if existing:
+        return existing[0][0]
+    raw = box.attachment(row["gmail_id"], file, settings.resume_max_bytes)
+    token = request_receipts.set_key(str(uuid5(key, "resume:" + str(file["id"]))))
+    try:
+        return resumes.upload_resume(
+            engine,
+            cid,
+            settings.ats_v2_resume_storage_root,
+            raw,
+            file["filename"],
+            settings.resume_max_bytes,
+            metadata={"intake_digest": digest},
+            connection=conn,
+            published=paths,
+        )["id"]
+    finally:
+        request_receipts.request_key.reset(token)
+
+
+def related_files(conn, engine, box, settings, row, item, d, cid, key, digest, paths, role):
+    others = {
+        r["payload"]["suggested_file"]: r
+        for r in siblings(conn, box, row)
+        if r["status"] in PENDING and not r["candidate_id"]
+    }
+    if set(others) != {c.file_id for c in d.attachments}:
+        raise AtsError("Review each other attachment before saving.", 409)
+    same = [
+        dict(others[a.file_id]["payload"], id=others[a.file_id]["id"])
+        for a in d.attachments
+        if a.choice == "same"
+    ]
+    matches = iter(matching.compare(conn, same, mailbox_key=box.key, history=False) if same else [])
+    seen = {d.attachment_id}
+    linked = []
+    for choice in d.attachments:
+        fid = choice.file_id
+        if fid in seen or fid == item["suggested_file"]:
+            raise AtsError("Review each attachment once.")
+        seen.add(fid)
+        file = selected(item, fid)
+        other = others[fid]
+        if other["revision"] != choice.revision:
+            raise AtsError("Attachment review changed. Reload before saving.", 409)
+        if other["payload"].get("completed"):
+            raise AtsError("Attachment already reviewed.", 409)
+        if choice.choice == "different":
+            continue
+        payload = other["payload"]
+        rid = None
+        if choice.choice == "same":
+            match = next(matches)
+            if conflicts(payload) or any(
+                m["id"] != cid
+                and set(m["reasons"]) & {"email", "phone", "candidate_code", "resume"}
+                for m in match["matches"]
+            ):
+                raise AtsError("Conflicting identity on another resume. Review it separately.", 409)
+            for kind in ("phone", "email", "candidate_code"):
+                a = {v for v in item["keys"] if v.startswith(kind + ":")}
+                b = {v for v in payload["keys"] if v.startswith(kind + ":")}
+                if a and b and not a.intersection(b):
+                    raise AtsError(
+                        "Different contact details. Review the attachments separately.", 409
+                    )
+            rid = save_file(conn, engine, box, settings, row, file, cid, key, digest, paths)
+            linked.append(rid)
+        state = "SAVED_TO_DATABASE" if rid else "NOT_A_CANDIDATE"
+        payload.update(completed=True, resume_id=rid, reviewed_with=row["id"])
+        payload.pop("draft", None)
+        conn.execute(
+            text("""UPDATE candidate_intake SET payload=CAST(:data AS jsonb),
+            candidate_id=:cid,status=:status,revision=revision+1,reviewer=:actor,updated_at=now()
+            WHERE id=:aid"""),
+            dict(
+                data=queue.JSON(payload),
+                cid=cid if rid else None,
+                status=state,
+                actor=d.actor_name,
+                aid=other["id"],
+            ),
+        )
+        details = dict(
+            result=dict(status=state, resume_id=rid, candidate_id=cid if rid else None),
+            previous_status=other["status"],
+            channel="Gmail Inbox",
+            gmail_id=row["gmail_id"],
+            attachment=fid,
+            reviewed_with=row["id"],
+            resolution=choice.choice,
+        )
+        conn.execute(
+            text("""INSERT INTO intake_decisions
+            (request_key,fingerprint,application_id,revision,action,actor,actor_role,details)
+            VALUES (:key,:fp,:aid,:revision,:action,:actor,:role,CAST(:details AS jsonb))"""),
+            dict(
+                key=uuid5(key, "attachment:" + str(fid)),
+                fp=request_receipts.digest("attachment", details),
+                aid=other["id"],
+                revision=other["revision"] + 1,
+                action=choice.choice,
+                actor=d.actor_name,
+                role=role,
+                details=queue.JSON(details),
+            ),
+        )
+    return linked
 
 
 def business(conn, engine, row, item, d, key, role, box, settings, paths, comparison):
@@ -210,15 +415,8 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
                 unified.require_available(conn, d.candidate_id)
     elif chosen:
         raise AtsError("Choose Save & Add to JD for the selected jobs.")
-    if (
-        comparison["status"] in ("POSSIBLE_DUPLICATE", "CONFLICTING_IDENTITY")
-        or any(
-            e["conflict"] and k not in item["corrections"]
-            for k, ev in item["evidence"].items()
-            for e in ev
-        )
-    ) and len(d.resolution.strip()) < 10:
-        raise AtsError("Record how the duplicate or conflicting evidence was resolved.", 409)
+    note = resolution(item, d, comparison)
+    item["resolution"] = note
     allowed = {m["id"] for m in comparison["matches"]}
     f = item["fields"]
     core = {k: v for k, v in f.items() if k in extraction.CORE}
@@ -228,25 +426,37 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
         cid = d.candidate_id
         if cid not in allowed and cid != row["candidate_id"]:
             raise AtsError("Recheck the candidate match.", 409)
-        if comparison["status"] == "EXISTING_CANDIDATE" and not any(
+        if comparison["status"] in {"EXISTING_CANDIDATE", "CONFLICTING_IDENTITY"} and not any(
             m["id"] == cid and set(m["reasons"]) & {"phone", "email", "candidate_code"}
             for m in comparison["matches"]
         ):
             raise AtsError("An exact identity match exists. Resolve it before linking.", 409)
-        if profiles._state(conn, cid)["revision"] != d.profile_revision:
+        profile = profiles._state(conn, cid)
+        if profile["revision"] != d.profile_revision:
             raise AtsError("Candidate profile changed. Reload before saving.", 409)
         if action == "update" or d.approved:
             if action != "update" and not d.confirm_updates:
                 raise AtsError("Confirm individual profile changes before saving.")
             if not d.approved or not set(d.approved) <= core.keys():
                 raise AtsError("Select specific profile fields to update.")
-            changes = {k: core[k] for k in d.approved}
+            changes = merge_changes(profile["candidate"], core, d.approved)
+            if not changes:
+                raise AtsError("No new profile values selected.")
+            extra = profiles.Extra()
+            approved = list(d.approved)
+            if "experience_years" in changes:
+                months = changes["experience_years"] * 12
+                if abs(months - round(months)) > 1e-8:
+                    raise AtsError("Enter experience in whole months expressed as years.")
+                extra = profiles.Extra(experience_months=round(months))
+                approved.append("extra:experience_months")
             review = profiles.Review(
+                extra=extra,
                 idempotency_key=child,
                 actor_name=d.actor_name,
                 expected_revision=d.profile_revision,
                 changes=changes,
-                approved_fields=d.approved,
+                approved_fields=approved,
                 source_digest=digest,
                 notice_days_verified=d.notice_verified,
             )
@@ -273,45 +483,25 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
             candidate=person,
             source_digest=digest,
             confirmed=True,
-            separate_person_reason=d.resolution,
+            separate_person_reason=note,
         )
         cid = profiles.intake(engine, registration, role, connection=conn)["candidate"]["id"]
     if action == "resume" and not d.attachment_id:
         raise AtsError("Select a resume version.")
-    resume_id = None
+    file = None
     if d.attachment_id:
         if item["multiple"] and item["suggested_file"] != d.attachment_id:
             raise AtsError("Choose the source resume for this review record.")
         if d.candidate_id and action not in {"resume", "add", "talent", "next", "reject"}:
             raise AtsError("Save a new version separately for an existing candidate.")
         file = selected(item, d.attachment_id)
-        existing = conn.execute(
-            text("""SELECT id,candidate_id FROM candidate_resumes
-           WHERE parsed_json::jsonb->>'sha256'=:sha AND resume_kind='ORIGINAL'"""),
-            {"sha": file["sha256"]},
-        ).all()
-        if any(c != cid for _, c in existing):
-            raise AtsError("Resume belongs to another candidate.", 409)
-        if existing:
-            resume_id = existing[0][0]
-        else:
-            raw = box.attachment(row["gmail_id"], file, settings.resume_max_bytes)
-            token = request_receipts.set_key(str(uuid5(key, "resume")))
-            try:
-                result = resumes.upload_resume(
-                    engine,
-                    cid,
-                    settings.ats_v2_resume_storage_root,
-                    raw,
-                    file["filename"],
-                    settings.resume_max_bytes,
-                    metadata={"intake_digest": digest},
-                    connection=conn,
-                    published=paths,
-                )
-                resume_id = result["id"]
-            finally:
-                request_receipts.request_key.reset(token)
+    versions = related_files(
+        conn, engine, box, settings, row, item, d, cid, key, digest, paths, role
+    )
+    if file:
+        versions.append(save_file(conn, engine, box, settings, row, file, cid, key, digest, paths))
+    item["resume_ids"] = list(dict.fromkeys(versions))
+    resume_id = versions[-1] if versions else None
     state = "SAVED_TO_DATABASE"
     if action in ("add", "reject"):
         state = "ADDED_TO_JD" if action == "add" else "REJECTED_FOR_JD"
@@ -330,7 +520,13 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
 
 
 def decide(engine, box, settings, aid, d, role, key: UUID):
-    fingerprint = request_receipts.digest("intake", [aid, role, d.model_dump(mode="json")])
+    submitted = d.model_dump(mode="json")
+    # Keep retry receipts from earlier Inbox versions valid.
+    if not d.attachments:
+        submitted.pop("attachments")
+    if d.identity_choice is None:
+        submitted.pop("identity_choice")
+    fingerprint = request_receipts.digest("intake", [aid, role, submitted])
     paths = []
     try:
         with transaction(engine) as conn:
@@ -343,7 +539,7 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 if prior[0] != fingerprint:
                     raise AtsError("Request ID was already used.", 409)
                 return prior[1]["result"]
-            if row["revision"] != d.revision or row["status"] in FINAL | {queue.FAILED, "IMPORTED"}:
+            if row["revision"] != d.revision or row["status"] not in PENDING:
                 raise AtsError("This review changed or is complete. Reload before continuing.", 409)
             item = row["payload"]
             if item.get("completed"):
@@ -364,11 +560,11 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                     job_ids=d.job_ids,
                     resolution=d.resolution,
                     attachment_id=d.attachment_id,
+                    attachments=[a.model_dump() for a in d.attachments],
                 )
             else:
                 item.pop("draft", None)
-                if d.action in {"talent", "add", "next", "reject", "non_candidate"}:
-                    item["completed"] = True
+                item["completed"] = True
                 item["job_ids"] = [j["job_id"] for j in outcomes]
                 item["resume_id"] = rid or item.get("resume_id")
             result = dict(
@@ -377,6 +573,7 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 candidate_id=cid,
                 status=state,
                 resume_id=rid,
+                resume_ids=item.get("resume_ids", []),
                 jobs=outcomes,
             )
             suggestions = matching.top(item, matching.active(conn))
@@ -412,7 +609,9 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 category=d.category,
                 source=d.source,
                 approved=d.approved,
-                resolution=d.resolution,
+                resolution=item.get("resolution", d.resolution),
+                attachments=[a.model_dump() for a in d.attachments],
+                resume_ids=item.get("resume_ids", []),
                 attachment=d.attachment_id,
                 confirmed=d.confirmed,
             )
