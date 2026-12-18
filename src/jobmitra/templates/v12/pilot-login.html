@@ -19,14 +19,24 @@ p{font-size:14px;color:#53647a;margin:6px 0}
 </form></main>
 <script nonce="{{nonce}}">
 const form=document.querySelector('form'),button=form.querySelector('button'),message=form.querySelector('p');
+const renewed=new URLSearchParams(location.search).get('verify')==='1';
+if(renewed)message.textContent='Cloudflare verification was required. Enter your Jobmitra details again.';
 form.onsubmit=async event=>{
  event.preventDefault();button.disabled=true;message.textContent='';
  try{
-  const response=await fetch('/_pilot/login',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Jobmitra-UI':'1'},
+  const response=await fetch('/_pilot/login',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json','X-Jobmitra-UI':'1'},
    body:JSON.stringify({email:form.querySelector('#email').value,secret:form.querySelector('#secret').value})});
   if(response.ok)location.replace('/workspace-v12/jobs');
+  else if(response.status===401){
+   // Protected Quick Tunnel renews its email session on a navigation, never a POST.
+   // Discard the passphrase. Only the employee may submit it again.
+   if(!renewed)location.replace('/_pilot/login?verify=1');
+   else message.textContent='Cloudflare could not verify this browser (401). Open the current pilot link in a browser that allows cookies and complete email verification again.';
+  }
   else if(response.status===422)message.textContent='Use a Jobmitra passphrase of 8–128 characters.';
-  else message.textContent=response.status===429?'Wait five minutes before trying again.':'Sign-in failed. Check your details and pilot access.';
+  else if(response.status===429)message.textContent='Wait five minutes before trying again.';
+  else if(response.status===403)message.textContent='Sign-in denied (403). Check your employee email, current passphrase and pilot access.';
+  else message.textContent='Sign-in unavailable (HTTP '+response.status+').';
  }catch{message.textContent='Unable to reach Jobmitra.'}
  finally{form.querySelector('#secret').value='';button.disabled=false}
 };
