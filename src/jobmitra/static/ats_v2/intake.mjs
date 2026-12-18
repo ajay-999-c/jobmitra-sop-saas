@@ -444,13 +444,11 @@ function restriction(j){
 function updateAction(){
   const n=selected.size;
   const invalid=[...selected].some(id=>restriction(record.jobs.find(j=>j.id===id)));
-  $('add').hidden=!n;
-  show('add',n>1?'Save & Add to '+n+' JDs':'Save & Add to JD');
-  $('add').disabled=saving||checking||invalid;
-  $('save').disabled=saving||checking;
+  show('save',n>1?'Save & Add to '+n+' JDs':n?'Save & Add to JD':'Save Candidate');
+  $('save').disabled=saving||checking||invalid;
   $('reject').disabled=saving;
   const resume=$('attachment').value?' · Resume selected':'';
-  show('effect',checking?'Checking matches…':invalid?'Remove unavailable JDs to assign. Save Candidate skips JDs.':
+  show('effect',checking?'Checking matches…':invalid?'Uncheck unavailable JDs to continue.':
     (n?n+' selected · One profile':'No JD selected · Save to Candidate Desk only')+resume);
   $('effect').className=invalid?'bad':'';
   $('effect').title=resume?$('attachment').selectedOptions[0].textContent:'';
@@ -613,8 +611,7 @@ $('convert').onclick=()=>{$('category').value=list.categories[0];dirty=true;layo
 $('expand').onclick=()=>{expand($('search').hidden);jobs()};
 $('search').oninput=jobs;
 $('draft').onclick=()=>submit(payload('draft'));
-$('save').onclick=()=>confirmAction('talent');
-$('add').onclick=()=>confirmAction('add');
+$('save').onclick=()=>confirmAction(selected.size?'add':'talent');
 $('reject').onclick=()=>confirmAction('reject');
 $('approve').onclick=()=>submit(pending);
 $('exclude').onclick=()=>submit(payload('non_candidate'));
