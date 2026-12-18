@@ -8,6 +8,7 @@
 <header>
 <a class="brand" href="/workspace-v12/jobs"><span>Job</span>mitra<span>.com</span><small>Your online job friend</small></a>
 <nav aria-label="Recruitment workspaces"><a href="/workspace-v12/jobs">JD Tracking</a><a href="/workspace-v12/candidates">Candidate Desk</a><a href="/workspace-v12/email">Email</a><a aria-current="page" href="/workspace-v12/gmail-inbox">Gmail Inbox</a><a href="/workspace-v12/companies">Companies</a><a href="/workspace-v12/employees">Employees</a></nav>
+{% if pilot_employee %}<button id="remoteLogout">Sign out</button>{% endif %}
 {% if preview %}<div class="reviewer"><b class="warn">Local preview</b></div>{% endif %}
 </header>
 <main>

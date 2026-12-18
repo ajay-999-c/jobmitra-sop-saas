@@ -1,6 +1,7 @@
 import {setupSync} from './inbox-sync.mjs';
 import {uuid} from './crypto.mjs';
 const $=id=>document.getElementById(id);
+if($('remoteLogout'))import('./pilot-logout.mjs').then(({bindLogout})=>bindLogout($('remoteLogout')));
 const make=(tag,value,cls)=>{
   const e=document.createElement(tag);
   if(value!=null)e.textContent=value;

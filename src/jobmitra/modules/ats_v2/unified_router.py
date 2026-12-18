@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, SecretStr
 from sqlalchemy.engine import Engine
 
+from jobmitra.core.remote_access import pilot_verified
 from jobmitra.core.workflow import same_origin
 
 from . import unified
@@ -57,11 +58,14 @@ def workspace(
         return templates.TemplateResponse(
             request=request,
             name="v12/intake.html",
-            context={"preview": role == "LOCAL_DEVELOPMENT"},
+            context={
+                "preview": role == "LOCAL_DEVELOPMENT",
+                "pilot_employee": pilot_verified(request.scope),
+            },
             headers={
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; img-src 'none'; "
-                "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             },
         )
     name = "v12/approved.html"
@@ -107,6 +111,8 @@ def current_access(request: Request):
     try:
         role = access(request)
         result = {"editing": True, "role": role}
+        if pilot_verified(request.scope):
+            result.update(remote_employee=True, actor_name=request.state.remote_access_email)
         if role == "OFFICE_LAN":
             from jobmitra.core.office_lan import OFFICE_ACTOR
 

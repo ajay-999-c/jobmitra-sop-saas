@@ -4,7 +4,70 @@ Status: implemented with configuration placeholders, **disabled by default**.
 No office ENV, Windows service, Cloudflare resource or database is changed by
 installing this code. Do not enable production until the activation gates below pass.
 
-## Root cause and existing authorization
+## Protected Quick Tunnel employee pilot
+
+This is a separate, disabled mode for a single authorized employee. All sections
+below this pilot guide describe the existing named Access JWT deployment.
+[Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+are temporary development endpoints. The [2026.12.2 connector](https://github.com/cloudflare/cloudflared/blob/2026.12.2/quicktunnelauth/session.go)
+uses a local HMAC cookie with no employee identity. Jobmitra authenticates the
+employee separately and never accepts a forwarded identity or a shared editor key.
+
+After security review and explicit deployment approval, set only these values in
+the existing Windows service ENV. Use the approved active staff UUID and exact
+Gmail address. A blank directory email requires explicit administrator pairing
+through these settings. Conflicting or reassigned email addresses block access.
+
+~~~dotenv
+JOBMITRA_REMOTE_ACCESS_ENABLED=false
+JOBMITRA_REMOTE_ACCESS_PORT=8010
+JOBMITRA_QUICK_PILOT_ENABLED=true
+JOBMITRA_QUICK_PILOT_EMAIL=replace-with-confirmed-address
+JOBMITRA_QUICK_PILOT_STAFF_ID=replace-with-active-uuid
+~~~
+
+Keep Office LAN enabled and direct local editing disabled. Keep NSSM under
+LocalSystem with one worker and proxy headers disabled. The approved release
+restart loads the same app, pools, authorization and storage on the loopback
+socket. Without the temporary authorization file it refuses access. Daily use
+does not restart the service. Never tunnel port 8000.
+
+From the checkout in elevated Windows PowerShell 5.1, use the approved cloudflared
+2026.12.2 installation. Use the same email address as in the service ENV.
+
+~~~powershell
+.\scripts\quick-pilot.ps1 Start -Email 'replace-with-confirmed-address'
+# In a second elevated console
+.\scripts\quick-pilot.ps1 Status
+.\scripts\quick-pilot.ps1 Stop
+~~~
+
+Generate a unique random 24–128 character passphrase in a password manager
+and share it privately with this employee. Enter it at the masked Start prompt.
+Keep the console open. Share only the displayed HTTPS URL through a separate
+channel. The employee completes Cloudflare email PIN verification, then signs
+in with the approved email and Jobmitra passphrase. Never enter a Google password.
+A fresh login replaces the previous session. The session expires after 30 minutes
+without authenticated requests or eight hours total. Sign out ends the Jobmitra
+session. The connector's separate email session can persist until the tunnel ends.
+
+The pilot grants the existing operational editor capability, including private
+documents, Gmail sending, employee management and payments. Supervisor actions
+remain restricted. Pilot access is broad and a compromised employee session can
+perform real business operations. Existing business audit fields are supplemented
+by staff UUID, UTC time, method, route template and status in the protected
+C:\Program Files\JobmitraQuickPilot\audit.jsonl file. Retain and review that log.
+
+Stop revokes the temporary file. The foreground controller ends its own connector.
+A lost heartbeat invalidates the authorization within 20 seconds. Previously
+started work may still complete. Start again with a new secret and URL. For
+permanent rollback, Stop, set JOBMITRA_QUICK_PILOT_ENABLED=false and restart
+JobmitraV12Performance during an approved window. Keep the audit file.
+No migrations, new inbound firewall rules or Cloudflare account are required.
+
+## Named Access JWT mode
+
+### Root cause and existing authorization
 
 `core/office_lan.py:OfficeLANGuard` calls `OfficePolicy.allows()`. The latter
 requires an allowed direct socket peer, a permitted Host and no forwarding

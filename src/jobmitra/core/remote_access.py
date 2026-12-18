@@ -2,7 +2,7 @@
 
 Only the ingress can attach the in-process proof. Headers, cookies and loopback
 addresses alone never establish it. Cloudflare Quick Tunnel sessions are not
-Access application JWTs and are deliberately unsupported here.
+Access application JWTs. The isolated pilot authenticates separately.
 """
 
 import asyncio
@@ -21,12 +21,17 @@ from urllib.parse import urlsplit
 from starlette.responses import JSONResponse
 
 _PROOF = object()
+_PILOT = object()
 _STATE = "jobmitra_remote_access_proof"
 log = logging.getLogger(__name__)
 
 
 def verified(scope):
-    return scope.get("state", {}).get(_STATE) is _PROOF
+    return scope.get("state", {}).get(_STATE) is _PROOF or pilot_verified(scope)
+
+
+def pilot_verified(scope):
+    return scope.get("state", {}).get(_STATE) is _PILOT
 
 
 @dataclass(frozen=True)
@@ -161,6 +166,37 @@ class AccessVerifier:
         return claims["email"].lower()
 
 
+def check_boundary(scope, port, origin):
+    peer, server = scope.get("client"), scope.get("server")
+    if not (
+        peer
+        and server
+        and ipaddress.ip_address(peer[0]).is_loopback
+        and ipaddress.ip_address(server[0]).is_loopback
+        and server[1] == port
+    ):
+        raise ValueError("Not the private ingress")
+    headers = scope.get("headers", [])
+
+    def values(name):
+        return [v.decode("latin1") for k, v in headers if k.lower() == name]
+
+    if values(b"host") != [urlsplit(origin).netloc]:
+        raise ValueError("Incorrect public host")
+    # Global remote CSRF boundary supplements existing per-route checks.
+    origins = values(b"origin")
+    if origins and origins != [origin]:
+        raise ValueError("Cross-origin request")
+    if scope["type"] == "websocket" or scope.get("method") not in {
+        "GET",
+        "HEAD",
+        "OPTIONS",
+    }:
+        if origins != [origin] or values(b"x-jobmitra-ui") != ["1"]:
+            raise ValueError("Use the remote application's same-origin UI")
+    return values
+
+
 class RemoteIngress:
     def __init__(self, app, policy, verifier=None):
         self.app, self.policy = app, policy
@@ -170,37 +206,12 @@ class RemoteIngress:
         if scope["type"] not in {"http", "websocket"}:
             return  # This listener never runs an application lifespan.
         try:
-            peer, server = scope.get("client"), scope.get("server")
-            if not (
-                self.policy.enabled
-                and peer
-                and server
-                and ipaddress.ip_address(peer[0]).is_loopback
-                and ipaddress.ip_address(server[0]).is_loopback
-                and server[1] == self.policy.port
-            ):
-                raise ValueError("Not the private ingress")
-            headers = scope.get("headers", [])
-
-            def values(name):
-                return [v.decode("latin1") for k, v in headers if k.lower() == name]
-
-            if values(b"host") != [urlsplit(self.policy.origin).netloc]:
-                raise ValueError("Incorrect public host")
+            if not self.policy.enabled:
+                raise ValueError("Disabled")
+            values = check_boundary(scope, self.policy.port, self.policy.origin)
             tokens = values(b"cf-access-jwt-assertion")
             if len(tokens) != 1 or not 1 <= len(tokens[0]) <= 16384:
                 raise ValueError("Missing or ambiguous Access assertion")
-            # Global remote CSRF boundary supplements existing per-route checks.
-            origins = values(b"origin")
-            if origins and origins != [self.policy.origin]:
-                raise ValueError("Cross-origin request")
-            if scope["type"] == "websocket" or scope.get("method") not in {
-                "GET",
-                "HEAD",
-                "OPTIONS",
-            }:
-                if origins != [self.policy.origin] or values(b"x-jobmitra-ui") != ["1"]:
-                    raise ValueError("Use the remote application's same-origin UI")
             email = await asyncio.to_thread(self.verifier.verify, tokens[0])
         except Exception:
             # Do not log assertion/cookie/email/exception text or return provider details.
@@ -213,48 +224,70 @@ class RemoteIngress:
                 status_code=403,
                 headers={"Cache-Control": "no-store"},
             )(scope, receive, send)
-        cleaned = [
-            (k, v)
-            for k, v in headers
-            if not (
-                k.lower().startswith((b"x-forwarded-", b"cf-"))
-                or k.lower() in {b"forwarded", b"x-real-ip", b"true-client-ip"}
-            )
-        ]
-        # Reconstruct from configured origin, never forwarded values. Keep original
-        # peer for diagnostics; it is not authorization evidence for OfficePolicy.
-        remote = dict(
-            scope,
-            scheme="wss" if scope["type"] == "websocket" else "https",
-            headers=cleaned,
-            state={**scope.get("state", {}), _STATE: _PROOF, "remote_access_email": email},
+        await forward(self.app, scope, receive, send, email, _PROOF)
+
+
+async def forward(app, scope, receive, send, email, proof, audit=None):
+    headers = scope["headers"]
+    cleaned = [
+        (k, v)
+        for k, v in headers
+        if not (
+            (proof is _PILOT and k.lower() == b"cookie")
+            or k.lower().startswith((b"x-forwarded-", b"cf-"))
+            or k.lower() in {b"forwarded", b"x-real-ip", b"true-client-ip"}
         )
-        remote["state"].pop("jobmitra_office_lan_verified", None)
+    ]
+    # Reconstruct from configured origin, never forwarded values. Keep original
+    # peer for diagnostics; it is not authorization evidence for OfficePolicy.
+    remote = dict(
+        scope,
+        scheme="wss" if scope["type"] == "websocket" else "https",
+        headers=cleaned,
+        state={**scope.get("state", {}), _STATE: proof, "remote_access_email": email},
+    )
+    remote["state"].pop("jobmitra_office_lan_verified", None)
 
-        async def private_send(message):
-            if message["type"] == "http.response.start":
-                headers_out = [
-                    (k, v)
-                    for k, v in message.get("headers", [])
-                    if k.lower() not in {b"cache-control", b"referrer-policy"}
-                ]
-                message = {
-                    **message,
-                    "headers": headers_out
-                    + [
-                        (b"cache-control", b"private, no-store"),
-                        (b"referrer-policy", b"no-referrer"),
-                    ],
-                }
-            await send(message)
+    async def private_send(message):
+        if message["type"] == "http.response.start":
+            if audit:
+                route = getattr(remote.get("route"), "path", "unmatched")
+                audit(scope["method"] + " " + route, message["status"])
+            headers_out = [
+                (k, v)
+                for k, v in message.get("headers", [])
+                if k.lower() not in {b"cache-control", b"referrer-policy"}
+                and not (proof is _PILOT and k.lower() == b"set-cookie")
+            ]
+            message = {
+                **message,
+                "headers": headers_out
+                + [
+                    (b"cache-control", b"private, no-store"),
+                    (b"referrer-policy", b"no-referrer"),
+                ],
+            }
+        await send(message)
 
-        await self.app(remote, receive, private_send)
+    await app(remote, receive, private_send)
 
 
 @asynccontextmanager
 async def listener(app, policy):
     """One extra socket, same app/state/pools; no duplicate startup or scheduler."""
-    if not policy.enabled:
+    cfg = getattr(getattr(app, "state", None), "settings", None)
+    if getattr(cfg, "quick_pilot_enabled", False) is True:
+        from .quick_pilot import Pilot
+
+        try:
+            ingress = Pilot(app, cfg)
+        except (RuntimeError, ValueError):
+            log.error("Invalid pilot configuration. Remote access is disabled.")
+            yield
+            return
+    elif policy.enabled:
+        ingress = RemoteIngress(app, policy)
+    else:
         yield
         return
     import uvicorn
@@ -269,12 +302,19 @@ async def listener(app, policy):
     try:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        sock.bind(("127.0.0.1", policy.port))
+        try:
+            sock.bind(("127.0.0.1", policy.port))
+        except OSError:
+            if policy.enabled:
+                raise
+            log.error("Pilot port unavailable. Remote access is disabled.")
+            yield
+            return
         sock.listen(128)
         sock.setblocking(False)
         server = IngressServer(
             uvicorn.Config(
-                RemoteIngress(app, policy),
+                ingress,
                 host="127.0.0.1",
                 port=policy.port,
                 lifespan="off",

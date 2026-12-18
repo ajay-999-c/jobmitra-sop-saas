@@ -20,7 +20,12 @@ export const native={snapshot:null,people:[],jobs:[],companies:[],placements:[],
   else{label.textContent='SQLITE WORKSPACE · '+(this.actor||'Unlock editing');label.tabIndex=0;label.setAttribute('role','button');}
  },
  async loadAccess(){
-  const access=await this.api('/api/v12/access');this.localDevelopment=!!access.local_development;this.officeLAN=!!access.office_lan;this.directAccess=this.localDevelopment||this.officeLAN;
+  const access=await this.api('/api/v12/access');this.localDevelopment=!!access.local_development;this.officeLAN=!!access.office_lan;this.directAccess=this.localDevelopment||this.officeLAN||access.remote_employee;
+  if(access.remote_employee&&!document.getElementById('remoteLogout')){
+   const button=document.createElement('button');button.id='remoteLogout';button.type='button';button.textContent='Sign out';
+   document.querySelector('.unified-header').append(button);
+   const {bindLogout}=await import('./pilot-logout.mjs');bindLogout(button);
+  }
   if(this.directAccess)this.actor=access.actor_name;this.renderAccess();return access;
  },
  async authorize(){

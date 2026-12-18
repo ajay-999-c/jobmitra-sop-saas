@@ -35,7 +35,12 @@ def issue(settings, token):
 
 def access(request, supervisor=False):
     settings = request.app.state.settings
-    from jobmitra.core.remote_access import verified
+    from jobmitra.core.remote_access import pilot_verified, verified
+
+    if pilot_verified(request.scope):
+        if supervisor:
+            raise AtsError("Supervisor access is unavailable in the employee pilot.", 403)
+        return "OPERATOR_TOKEN"
 
     if settings.office_lan_enabled and not verified(request.scope):
         from jobmitra.core.office_lan import VERIFIED

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Employee sign in · Jobmitra</title>
+<style nonce="{{nonce}}">
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#1d2b40;font:15px/1.5 "Segoe UI",Arial,sans-serif}
+main{width:min(390px,92vw);margin:12vh auto;padding:28px;background:white;border:1px solid #e0e6ee;border-radius:14px}
+b{font-size:23px;letter-spacing:-1px}span,[role=alert]{color:#c32230}h1{font-size:19px;margin:20px 0 4px}
+label{display:block;margin-top:16px;font-weight:600}input,button{display:block;border:1px solid #cbd6e4;border-radius:7px;width:100%;font:inherit;padding:10px;margin-top:5px}
+button{background:#185fc5;color:white;border:none;cursor:pointer;margin-top:20px;font-weight:600}button:disabled{opacity:.6}
+p{font-size:14px;color:#53647a;margin:6px 0}
+</style></head><body>
+<main><b><span>Job</span>mitra</b><h1>Employee sign in</h1>
+<p>Use your private Jobmitra passphrase. Never enter your Gmail password or email PIN here.</p>
+<form method="post">
+<label>Employee email<input id="email" type="email" autocomplete="username" required maxlength="120"></label>
+<label>Jobmitra passphrase<input id="secret" type="password" autocomplete="current-password" required maxlength="128"></label>
+<p role="alert"></p><button>Sign in</button>
+</form></main>
+<script nonce="{{nonce}}">
+const form=document.querySelector('form'),button=form.querySelector('button'),message=form.querySelector('p');
+form.onsubmit=async event=>{
+ event.preventDefault();button.disabled=true;message.textContent='';
+ try{
+  const response=await fetch('/_pilot/login',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Jobmitra-UI':'1'},
+   body:JSON.stringify({email:form.querySelector('#email').value,secret:form.querySelector('#secret').value})});
+  if(response.ok)location.replace('/workspace-v12/jobs');
+  else message.textContent=response.status===429?'Wait five minutes before trying again.':'Sign-in failed. Check your details and pilot access.';
+ }catch{message.textContent='Unable to reach Jobmitra.'}
+ finally{form.querySelector('#secret').value='';button.disabled=false}
+};
+</script></body></html>

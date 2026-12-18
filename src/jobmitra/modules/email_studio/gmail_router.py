@@ -25,8 +25,11 @@ def authorized_request(request: Request):
         raise AtsError(error.reason, 403) from None
     if settings.gmail_deployment == "windows_office":
         from jobmitra.core.office_lan import VERIFIED, OfficePolicy
+        from jobmitra.core.remote_access import pilot_verified
         from jobmitra.modules.ats_v2.unified_access import access
 
+        if pilot_verified(request.scope) and access(request) == "OPERATOR_TOKEN":
+            return
         if not (
             getattr(request.state, VERIFIED, False)
             and OfficePolicy.from_settings(settings).allows(request.scope)

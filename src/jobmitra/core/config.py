@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     remote_access_issuer: str = ""
     remote_access_audience: str = ""
     remote_access_emails: str = ""
+    quick_pilot_enabled: bool = False
+    quick_pilot_email: str = ""
+    quick_pilot_staff_id: str = ""
     unified_v12_proposals_enabled: bool = False
     unified_v12_proposal_storage_root: Path | None = None
     unified_v12_operator_token: SecretStr | None = None
