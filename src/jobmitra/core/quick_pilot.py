@@ -141,9 +141,14 @@ class Pilot:
                         return reply(413, "Invalid request.")
                     raw.extend(chunk)
                 form = json.loads(raw)
+            secret = form.get("secret") if isinstance(form, dict) else None
+            # Match SecureString.Length and HTML minlength/maxlength (UTF-16 units).
+            if not isinstance(secret, str) or not 8 <= len(secret.encode("utf-16-le")) // 2 <= 128:
+                self.audit("login", 422)
+                return reply(422, "Use a Jobmitra passphrase of 8–128 characters.")
             if (
                 form["email"].strip().lower() != self.email
-                or not await asyncio.to_thread(lease.valid, form["secret"])
+                or not await asyncio.to_thread(lease.valid, secret)
                 or not await asyncio.to_thread(self.active)
                 or lease != await asyncio.to_thread(Lease.load, self.email)
             ):

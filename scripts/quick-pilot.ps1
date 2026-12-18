@@ -74,8 +74,8 @@ if ((Get-ChildItem Env: | Where-Object Name -Match '^(TUNNEL_|CLOUDFLARED_)') -o
     (Test-Path "$env:USERPROFILE\.cloudflared\config.y*ml")) {
     throw 'Use a clean Quick Tunnel environment without connector overrides.'
 }
-$secret = Read-Host 'New private Jobmitra passphrase from a password manager (24-128 characters)' -AsSecureString
-if ($secret.Length -lt 24 -or $secret.Length -gt 128) { throw 'Use 24-128 characters.' }
+$secret = Read-Host 'New private Jobmitra passphrase from a password manager (8-128 characters)' -AsSecureString
+if ($secret.Length -lt 8 -or $secret.Length -gt 128) { throw 'Use 8-128 characters.' }
 $salt = [byte[]]::new(16)
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $rng.GetBytes($salt)

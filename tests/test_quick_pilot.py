@@ -81,6 +81,27 @@ def test_pilot_lease_and_host():
             pilot.Lease.load(EMAIL)
 
 
+@pytest.mark.parametrize("size", [7, 8, 23, 24, 128, 129])
+def test_pilot_passphrase_bounds(config, tmp_path, monkeypatch, size):
+    secret = "x" * size
+    salt = secrets.token_bytes(16)
+    lease = pilot.Lease(ORIGIN, salt, hashlib.pbkdf2_hmac("sha256", secret.encode(), salt, 600000))
+    monkeypatch.setattr(pilot, "ROOT", tmp_path)
+    ingress = pilot.Pilot(Mock(), config)
+
+    async def loopback(scope, receive, send):
+        await ingress(dict(scope, server=("127.0.0.1", 8010)), receive, send)
+
+    with (
+        patch.object(pilot.Lease, "load", return_value=lease),
+        patch.object(ingress, "active", return_value=True),
+    ):
+        client = TestClient(loopback, base_url=ORIGIN, client=("127.0.0.1", 50000))
+        response = client.post("/_pilot/login", json={"email": EMAIL, "secret": secret}, headers=UI)
+        client.close()
+    assert response.status_code == (200 if 8 <= size <= 128 else 422)
+
+
 def test_office_and_quick_pilot(config, store, monkeypatch, tmp_path):
     secret = secrets.token_urlsafe(32)
     salt = secrets.token_bytes(16)
@@ -130,7 +151,9 @@ def test_office_and_quick_pilot(config, store, monkeypatch, tmp_path):
         )
         assert remote.post(login, json=auth, headers={"X-Jobmitra-UI": "0"}).status_code == 403
         assert remote.post(login, json={**auth, "email": "other@example.test"}).status_code == 403
-        assert remote.post(login, json={**auth, "secret": "wrong"}).status_code == 403
+        assert (
+            remote.post(login, json={**auth, "secret": "wrong-but-long-enough"}).status_code == 403
+        )
 
         def signin():
             response = remote.post(login, json=auth)

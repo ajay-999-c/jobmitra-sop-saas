@@ -14,7 +14,7 @@ p{font-size:14px;color:#53647a;margin:6px 0}
 <p>Use your private Jobmitra passphrase. Never enter your Gmail password or email PIN here.</p>
 <form method="post">
 <label>Employee email<input id="email" type="email" autocomplete="username" required maxlength="120"></label>
-<label>Jobmitra passphrase<input id="secret" type="password" autocomplete="current-password" required maxlength="128"></label>
+<label>Jobmitra passphrase (8–128 characters)<input id="secret" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label>
 <p role="alert"></p><button>Sign in</button>
 </form></main>
 <script nonce="{{nonce}}">
@@ -25,6 +25,7 @@ form.onsubmit=async event=>{
   const response=await fetch('/_pilot/login',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Jobmitra-UI':'1'},
    body:JSON.stringify({email:form.querySelector('#email').value,secret:form.querySelector('#secret').value})});
   if(response.ok)location.replace('/workspace-v12/jobs');
+  else if(response.status===422)message.textContent='Use a Jobmitra passphrase of 8–128 characters.';
   else message.textContent=response.status===429?'Wait five minutes before trying again.':'Sign-in failed. Check your details and pilot access.';
  }catch{message.textContent='Unable to reach Jobmitra.'}
  finally{form.querySelector('#secret').value='';button.disabled=false}

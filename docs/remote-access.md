@@ -42,8 +42,8 @@ From the checkout in elevated Windows PowerShell 5.1, use the approved cloudflar
 .\scripts\quick-pilot.ps1 Stop
 ~~~
 
-Generate a unique random 24–128 character passphrase in a password manager
-and share it privately with this employee. Enter it at the masked Start prompt.
+Generate a unique random passphrase of 8–128 characters in a password manager.
+Prefer a longer passphrase and share it privately with this employee. Enter it at the masked Start prompt.
 Keep the console open. Share only the displayed HTTPS URL through a separate
 channel. The employee completes Cloudflare email PIN verification, then signs
 in with the approved email and Jobmitra passphrase. Never enter a Google password.
