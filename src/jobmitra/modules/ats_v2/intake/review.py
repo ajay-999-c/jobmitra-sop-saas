@@ -226,12 +226,15 @@ def resolution(item, d, comparison):
     status = comparison["status"]
     if d.identity_choice and d.identity_choice != ("link" if d.candidate_id else "new"):
         raise AtsError("Review the selected candidate again.", 409)
-    if status == "CONFLICTING_IDENTITY" or conflicts(item):
-        if len(d.resolution.strip()) < 10:
-            raise AtsError("Record how the duplicate or conflicting evidence was resolved.", 409)
-        return d.resolution.strip()
-    if len(d.resolution.strip()) >= 10:
-        return d.resolution.strip()
+    note = d.resolution.strip()
+    if note or status == "CONFLICTING_IDENTITY" or conflicts(item):
+        if len(note) < 5:
+            raise AtsError(
+                "Enter at least 5 characters in Resolution Remarks to confirm the identity.",
+                409,
+                code="INTAKE_IDENTITY_REQUIRED",
+            )
+        return note
     if d.identity_choice:
         if d.identity_choice == "new" and comparison["matches"]:
             return "Reviewer explicitly chose a separate person after checking possible matches."
@@ -241,8 +244,12 @@ def resolution(item, d, comparison):
             else "Reviewer confirmed a new profile after comparing applications."
         )
     if status == "POSSIBLE_DUPLICATE":
-        raise AtsError("Confirm the matching profile or choose a new candidate.", 409)
-    return d.resolution.strip()
+        raise AtsError(
+            "Confirm the matching profile or choose a new candidate.",
+            409,
+            code="INTAKE_IDENTITY_REQUIRED",
+        )
+    return note
 
 
 def save_file(conn, engine, box, settings, row, file, cid, key, digest, paths):
@@ -425,12 +432,16 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
     if d.candidate_id:
         cid = d.candidate_id
         if cid not in allowed and cid != row["candidate_id"]:
-            raise AtsError("Recheck the candidate match.", 409)
+            raise AtsError("Recheck the candidate match.", 409, code="INTAKE_IDENTITY_REQUIRED")
         if comparison["status"] in {"EXISTING_CANDIDATE", "CONFLICTING_IDENTITY"} and not any(
             m["id"] == cid and set(m["reasons"]) & {"phone", "email", "candidate_code"}
             for m in comparison["matches"]
         ):
-            raise AtsError("An exact identity match exists. Resolve it before linking.", 409)
+            raise AtsError(
+                "An exact identity match exists. Resolve it before linking.",
+                409,
+                code="INTAKE_IDENTITY_REQUIRED",
+            )
         profile = profiles._state(conn, cid)
         if profile["revision"] != d.profile_revision:
             raise AtsError("Candidate profile changed. Reload before saving.", 409)
@@ -465,12 +476,18 @@ def business(conn, engine, row, item, d, key, role, box, settings, paths, compar
         if d.approved:
             raise AtsError("Choose a profile before approving updates.")
         if comparison["status"] in ("EXISTING_CANDIDATE", "CONFLICTING_IDENTITY"):
-            raise AtsError("Link or resolve the existing candidate before registering.", 409)
+            raise AtsError(
+                "Link or resolve the existing candidate before registering.",
+                409,
+                code="INTAKE_IDENTITY_REQUIRED",
+            )
         if "notice_days" in core and not d.notice_verified:
             raise AtsError("Verify notice days.")
         person = profiles.CompleteCreate(**core, source="EMAIL")
         if profiles.matches(conn, person):
-            raise AtsError("A matching candidate was just registered.", 409)
+            raise AtsError(
+                "A matching candidate was just registered.", 409, code="INTAKE_IDENTITY_REQUIRED"
+            )
         extra = profiles.Extra()
         if person.experience_years is not None:
             months = person.experience_years * 12
@@ -610,6 +627,7 @@ def decide(engine, box, settings, aid, d, role, key: UUID):
                 source=d.source,
                 approved=d.approved,
                 resolution=item.get("resolution", d.resolution),
+                identity_choice=d.identity_choice,
                 attachments=[a.model_dump() for a in d.attachments],
                 resume_ids=item.get("resume_ids", []),
                 attachment=d.attachment_id,

@@ -23,7 +23,7 @@ async function api(path='',payload,key=uuid()){
   }
   if(!r.ok){
     const fields=(data.fields||[]).map(path=>display(path.at(-1))).join(', ');
-    throw Error([data.detail||'Operation failed. Reload the application.',fields].filter(Boolean).join(' · '));
+    throw Object.assign(Error([data.detail||'Operation failed. Reload the application.',fields].filter(Boolean).join(' · ')),{code:data.code});
   }
   return data;
 }
@@ -182,7 +182,7 @@ async function openRow(id){
   $('review').scrollTop=$('original').scrollTop=0;
 }
 async function refreshQueue(){
-  if(!dirty&&!saving&&!$('confirm').open)await browse(page,record?.id);
+  if(!dirty&&!saving&&!$('confirm').open&&!$('conflict').open)await browse(page,record?.id);
 }
 async function process(row){
   if(!leave())return;
@@ -422,11 +422,93 @@ function matches(){
     box.append(card);
   }
   box.dataset.person=String(record.chosen);
-  conflictPrompt();
 }
-function conflictPrompt(){
-  $('resolution').hidden=record.comparison.status!=='CONFLICTING_IDENTITY'&&!Object.entries(record.item.evidence)
-    .some(([k,ev])=>(protectedFields.has(k)||['alternative_email','alternative_phone'].includes(k))&&ev.some(e=>e.conflict)&&!(k in record.item.corrections)&&$('f_'+k)?.value===baseline[k]);
+function disputedFields(){
+  return Object.keys(record.item.evidence).filter(k=>
+    (protectedFields.has(k)||['alternative_email','alternative_phone'].includes(k))&&
+    !(k in record.item.corrections)&&$('f_'+k)?.value===baseline[k]&&record.item.evidence[k].some(e=>e.conflict));
+}
+function needsResolution(){
+  const c=record.comparison;
+  return c.status==='CONFLICTING_IDENTITY'||disputedFields().length||
+    (c.matches.length&&!current()&&!(record.separate&&c.status==='POSSIBLE_DUPLICATE'));
+}
+function resolveIdentity(data){
+  const c=record.comparison,disputed=disputedFields(),dialog=$('conflict');
+  const exact=['EXISTING_CANDIDATE','CONFLICTING_IDENTITY'].includes(c.status);
+  const candidates=c.matches.filter(m=>(!record.candidate_id||m.id===record.candidate_id)&&
+    (!exact||m.reasons.some(k=>['email','phone','candidate_code'].includes(k))));
+  const profiles=$('conflictProfile'),action=$('identityAction'),remarks=$('reason');
+  show('conflictHelp',c.status==='CONFLICTING_IDENTITY'?
+    'The contact details match different profiles. Compare them and choose the person who applied.':
+    disputed.length?'The email and résumé give different identity details. Check the highlighted values before continuing.':
+    'A profile may already belong to this applicant. Compare the details before saving.');
+  profiles.replaceChildren(...candidates.map(m=>new Option(
+    m.profile.full_name+' · '+m.profile.candidate_code+' ('+m.reasons.map(k=>names[k]||display(k)).join(', ')+')',m.id)));
+  $('profileLabel').hidden=candidates.length<2;
+  if(candidates.some(m=>m.id===data.candidate_id))profiles.value=data.candidate_id;
+  else if(candidates.length>1)profiles.add(new Option('Choose the matching candidate…','',true,true),0);
+  const person=()=>candidates.find(m=>m.id===+profiles.value);
+  const resetError=()=>show('conflictError','');
+  const update=()=>{
+    resetError();
+    $('conflictUpdates').hidden=action.value!=='update';
+  };
+  function compare(){
+    const m=person(),rows=$('identityRows');
+    rows.replaceChildren();
+    for(const k of new Set([...protectedFields,...disputed])){
+      const incoming=$('f_'+k)?.value.trim()||'';
+      const existing=m?format(m.profile[k]):candidates.map(p=>format(p.profile[k])||'—').join(' / ');
+      const evidence=disputed.includes(k)?record.item.evidence[k].filter(e=>e.conflict):[];
+      const differs=evidence.length||(existing&&incoming&&existing.toLowerCase()!==incoming.toLowerCase())||
+        (c.status==='CONFLICTING_IDENTITY'&&candidates.some(p=>p.reasons.includes(k)));
+      const tr=make('tr',null,differs?'mismatch':''),value=make('td',incoming||'—');
+      for(const e of evidence)value.append(make('small',e.source+' · '+format(e.raw)));
+      tr.append(make('th',(names[k]||display(k))+(differs?' · Check':'')),make('td',existing||'—'),value);
+      rows.append(tr);
+    }
+    const approved=new Map();
+    if(m&&m.id===current()?.id){
+      for(const el of $('comparison').querySelectorAll('.approve:checked'))approved.set(el.value,el.dataset.next);
+    }
+    const changes=m&&updatesFor(m,approved);
+    $('conflictUpdates').replaceChildren();
+    action.replaceChildren();
+    if(m){
+      action.append(new Option('Use Existing Candidate','use'));
+      if(changes.childElementCount){
+        action.append(new Option('Update Existing Candidate','update'));
+        $('conflictUpdates').append(changes);
+        if(approved.size)action.value='update';
+      }
+    }
+    if(!m&&candidates.length)action.append(new Option('Choose a profile above',''));
+    if(!exact&&!record.candidate_id&&!(data.attachment_id&&c.matches.some(p=>p.reasons.includes('resume')))){
+      action.append(new Option('Create Separate Candidate','new'));
+      if(record.separate)action.value='new';
+    }
+    update();
+  }
+  profiles.onchange=compare;action.onchange=update;remarks.oninput=resetError;
+  compare();
+  const jobs=data.job_ids.map(id=>record.jobs.find(j=>j.id===id)?.jd_code).join(', ');
+  show('conflictEffect',[(jobs?(data.action==='reject'?'Reject for ':'Add to ')+jobs:'Save without assigning a JD.'),
+    data.attachment_id?'Resume · '+$('attachment').selectedOptions[0].textContent:'',
+    ...[...$('attachments').querySelectorAll('select')].map(el=>el.parentElement.firstChild.textContent+' · '+el.selectedOptions[0].textContent)
+  ].filter(Boolean).join('\n'));
+  $('continueSave').onclick=()=>{
+    const m=action.value==='new'?null:person(),note=remarks.value.trim();
+    const approved=action.value==='update'?[...$('conflictUpdates').querySelectorAll('.approve:checked')].map(el=>el.value):[];
+    if(!action.value)return show('conflictError','Choose the matching candidate before continuing.');
+    if(action.value==='update'&&!approved.length)return show('conflictError','Select the professional fields to update.');
+    if([...note].length<5){
+      show('conflictError','Enter at least 5 characters in Resolution Remarks.');remarks.focus();return;
+    }
+    dialog.close();
+    submit({...data,candidate_id:m?.id,profile_revision:m?.revision,identity_choice:m?'link':'new',approved,resolution:note});
+  };
+  dialog.showModal();dialog.scrollTop=0;
 }
 function expand(on){
   $('search').hidden=!on;$('expand').setAttribute('aria-expanded',String(on));
@@ -493,7 +575,7 @@ function payload(action){
     identity_choice:exclude||action==='draft'?null:person?'link':'new',
     attachments:exclude?[]:[...$('attachments').querySelectorAll('select')].filter(el=>el.value)
       .map(el=>({file_id:+el.dataset.file,choice:el.value,revision:+el.dataset.revision})),
-    candidate_id:person?.id,profile_revision:person?.revision,resolution:$('reason').value,
+    candidate_id:person?.id,profile_revision:person?.revision,resolution:action==='draft'?$('reason').value:'',
     attachment_id:exclude?null:Number($('attachment').value)||null,notice_verified:$('verified').checked,
     approved:exclude||action==='draft'?[]:[...$('comparison').querySelectorAll('.approve:checked')].map(i=>i.value)};
 }
@@ -523,15 +605,15 @@ function confirmAction(action){
   $('approve').hidden=reject&&(!selected.size||blocked||checking);
   show('approve',reject?'Reject for selected JDs · Keep profile':'Confirm Save');
   if(!$('approve').hidden){
-    let problem='';
     const unanswered=[...$('attachments').querySelectorAll('select')].find(el=>!el.value);
-    if(!d.candidate_id&&record.comparison.matches.length&&!(record.separate&&record.comparison.status==='POSSIBLE_DUPLICATE')){
-      $('identity').open=true;problem='Select a matching profile or resolve the identity first.';
-    }else if(unanswered)problem='Review the other attachments before saving.';
-    else if(!$('resolution').hidden&&d.resolution.trim().length<10)problem='Explain how the identity or evidence conflict was resolved (10 characters minimum).';
-    if(problem){
-      if(!reject){notify(problem,true);(unanswered||(!$('resolution').hidden?$('reason'):$('identity'))).scrollIntoView({block:'center'});return}
+    if(unanswered){
+      const problem='Review the other attachments before saving.';
+      if(!reject){notify(problem,true);unanswered.focus();return}
       $('approve').hidden=true;show('question',problem+' You can still exclude an unrelated email.');
+    }else if(needsResolution()){
+      if(!reject)return resolveIdentity(d);
+      show('question','Review the candidate identity before rejecting for the selected JDs, or exclude an unrelated email.');
+      show('approve','Review candidate identity');
     }
   }
   pending=d;$('confirm').showModal();
@@ -559,7 +641,9 @@ async function submit(data){
     notify(message);
   }catch(e){
     if(completed)notify('Decision saved. Refresh the queue to continue.',true);
-    else{
+    else if(e.code==='INTAKE_IDENTITY_REQUIRED'){
+      if(await recheck())resolveIdentity(payload(data.action));
+    }else{
       fail(e);
       if(/JD no longer active|Already Added|unresolved selection/.test(e.message))await recheck();
     }
@@ -575,7 +659,7 @@ async function recheck(){
     const fresh=await api('/'+id+'/check',payload('draft'));
     if(ticket!==matchNumber||record?.id!==id)return;
     if(record.comparison.matches.map(m=>m.id).join()!==fresh.comparison.matches.map(m=>m.id).join())record.separate=false;
-    Object.assign(record,fresh);matches();jobs();
+    Object.assign(record,fresh);matches();jobs();return true;
   }catch(e){if(ticket===matchNumber)fail(e)}
   finally{if(ticket===matchNumber&&record?.id===id){checking=false;updateAction()}}
 }
@@ -588,7 +672,6 @@ $('review').oninput=e=>{
   if(id==='search')return;
   dirty=true;
   if(id.startsWith('f_')){
-    conflictPrompt();
     const k=id.slice(2),person=current();
     if(person&&list.core.includes(k)){
       const box=$('comparison').querySelector('.updates');
@@ -613,7 +696,10 @@ $('search').oninput=jobs;
 $('draft').onclick=()=>submit(payload('draft'));
 $('save').onclick=()=>confirmAction(selected.size?'add':'talent');
 $('reject').onclick=()=>confirmAction('reject');
-$('approve').onclick=()=>submit(pending);
+$('approve').onclick=()=>{
+  if(needsResolution()){$('confirm').close();resolveIdentity(pending)}
+  else submit(pending);
+};
 $('exclude').onclick=()=>submit(payload('non_candidate'));
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
 $('process').onclick=()=>process();

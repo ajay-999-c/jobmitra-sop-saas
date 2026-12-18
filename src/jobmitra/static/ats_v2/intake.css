@@ -59,7 +59,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--blue);width:16px;heigh
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px}
 #review input,#review select{padding:6px 8px}#review label{gap:2px}#review .line{gap:9px}
 summary{cursor:pointer;color:var(--blue);font-size:12px;font-weight:600;margin:8px 0}
-#more>*:not(summary),#review p,#log small,#resolution,#search,#comparison>*{margin:8px 0}
+#more>*:not(summary),#review p,#log small,#search,#comparison>*{margin:8px 0}
 .corrected input{border-color:#51a07b}.conflict input{border-color:#c78123}#identity>summary{color:#634599}
 #comparison .existing{background:#f6f8fb;padding:10px;border-radius:8px}#comparison label{margin:5px 0}
 #jobs{border-top:1px solid var(--line);margin-top:10px;padding-top:12px}#jobs>.line{margin:4px 0 6px;flex-wrap:wrap}
@@ -98,3 +98,13 @@ dialog::backdrop{background:#17243855}dialog p{margin:12px 0;white-space:pre-lin
 #comparison .merge input{flex:none;margin-top:3px}
 @media(min-width:851px){.work,#custom:not([hidden])~#queue .work{min-height:340px}}
 @media(max-width:850px){#right{max-height:94dvh}#review{min-height:0;flex:1 1 auto}}
+
+#conflict{width:min(610px,95%);padding:clamp(14px,4vw,24px)}
+#conflict table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;margin:14px 0}
+#conflict th,#conflict td{text-align:left;vertical-align:top;padding:6px;border-bottom:1px solid var(--line)}
+#conflict th:first-child{width:23%}
+#conflict .mismatch{background:#fff4db;color:#794907}
+#conflict textarea{font:inherit;color:var(--ink);border:1px solid #d4dde7;border-radius:7px;resize:vertical;padding:9px}
+#conflictError{color:var(--red);font-size:13px;margin:10px 0}
+#conflictEffect{font-size:13px;color:var(--muted)}
+#conflictUpdates label{margin:6px 0}

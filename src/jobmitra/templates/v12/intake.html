@@ -60,7 +60,6 @@
 <label id="attachLabel">Resume for this application<select id="attachment"></select></label>
 <div id="attachments"></div>
 <details id="identity" hidden><summary id="identityLabel"></summary><div id="comparison"></div></details>
-<label id="resolution" hidden>Identity or evidence conflict · resolution required<input id="reason" maxlength="1000" placeholder="Explain identity or evidence conflicts"></label>
 <section id="jobs">
 <div class="line"><b>Recommended JDs</b><button id="expand" class="link" aria-expanded="false">All Active JDs</button></div>
 <input id="search" hidden type="search" placeholder="Search title, company, city or JD code" aria-label="Search all active JDs">
@@ -94,6 +93,19 @@
 <dialog id="resumePanel"><div class="bar"><h2 id="filename">Resume</h2><button data-close>Close</button></div><pre id="previewText" role="status"></pre></dialog>
 <dialog id="historyPanel"><div class="bar"><h2>Sync History · IST</h2><button data-close>Close</button></div><div id="runs"></div>
 <div class="bar" id="historyPages"><button id="newer">Newer</button><button id="older">Older</button></div></dialog>
+<dialog id="conflict" aria-labelledby="conflictTitle" aria-describedby="conflictHelp">
+<h2 id="conflictTitle">Candidate Identity Conflict</h2>
+<p id="conflictHelp"></p>
+<label id="profileLabel">Compare with<select id="conflictProfile"></select></label>
+<table><thead><tr><th>Field</th><th>Existing candidate</th><th>Incoming candidate</th></tr></thead>
+<tbody id="identityRows"></tbody></table>
+<label>Resolution<select id="identityAction"></select></label>
+<div id="conflictUpdates"></div>
+<p id="conflictEffect"></p>
+<label>Resolution Remarks<textarea id="reason" rows="3" maxlength="1000" required placeholder="Explain your choice in at least 5 characters"></textarea></label>
+<div id="conflictError" role="alert"></div>
+<div class="bar"><button data-close>Cancel</button><button id="continueSave" class="primary">Confirm &amp; Continue</button></div>
+</dialog>
 <dialog id="confirm"><h2 id="decisionTitle"></h2><p id="question"></p>
 <button id="approve" class="primary">Confirm</button><button id="exclude" class="reject">Not a Candidate · Exclude email</button><button data-close>Cancel</button></dialog>
 </body></html>

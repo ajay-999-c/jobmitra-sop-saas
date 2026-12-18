@@ -466,12 +466,41 @@ def test_pg_identity_and_multiple_jobs(restored):
     matches = {m["id"]: m for m in split["comparison"]["matches"]}
     assert "phone" in matches[other]["reasons"] and "email" in matches[cid]["reasons"]
     args = dict(candidate_id=cid, profile_revision=matches[cid]["revision"])
-    with pytest.raises(AtsError, match="conflicting evidence"):
-        save(2, decision(split, "link", **args))
-    save(2, decision(split, "link", changes={"phone": ""}, resolution=note, **args))
+    for remarks in ("", "     ", "  four  "):
+        with pytest.raises(AtsError, match="5 characters") as error:
+            save(2, decision(split, "talent", identity_choice="link", resolution=remarks, **args))
+        assert error.value.code == "INTAKE_IDENTITY_REQUIRED"
+    with pytest.raises(AtsError, match="Link or resolve"):
+        save(2, decision(split, identity_choice="new", resolution="valid"))
+    key = uuid4()
+    saved = save(
+        2, decision(split, "talent", identity_choice="link", resolution="  email  ", **args), key
+    )
+    assert saved["candidate_id"] == cid and saved["status"] == "SAVED_TO_DATABASE"
+    with restored[0].connect() as c:
+        audit = c.scalar(
+            text("SELECT details FROM intake_decisions WHERE request_key=:key"), {"key": key}
+        )
+        assert audit["resolution"] == "email" and audit["identity_choice"] == "link"
     again = load(3)
     assert again["comparison"]["matches"][0]["memberships"][0]["job_id"] == j1["id"]
-    save(3, decision(again, "add", job_id=j2["id"], **args))
+    result = save(
+        3,
+        decision(
+            again,
+            "add",
+            job_id=j2["id"],
+            identity_choice="link",
+            changes={"phone": phone, "current_city": "Pune"},
+            approved=["current_city"],
+            confirm_updates=True,
+            resolution="email",
+            **args,
+        ),
+    )
+    assert result["status"] == "ADDED_TO_JD" and result["candidate_id"] == cid
+    profile = next(m["profile"] for m in load(3)["comparison"]["matches"] if m["id"] == cid)
+    assert profile["current_city"] == "Pune" and profile["phone"] != phone
     with restored[0].connect() as c:
         assert (
             c.scalar(
